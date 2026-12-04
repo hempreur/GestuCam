@@ -356,7 +356,7 @@ class AnimationsPage(QWidget):
         try:
             entry = import_custom_animation(path, name.strip(), mode)
         except Exception as e:
-            QMessageBox.warning(self, "GestureCam", str(e))
+            QMessageBox.warning(self, "GCamtools", str(e))
             return
         customs = list(self.ctx.settings.get("animations.custom", []))
         customs.append(entry)
@@ -401,7 +401,7 @@ class AnimationsPage(QWidget):
         name = self.profile.currentText()
         if name == "Par défaut":
             return
-        if QMessageBox.question(self, "GestureCam", f"Supprimer le profil « {name} » ?") == QMessageBox.Yes:
+        if QMessageBox.question(self, "GCamtools", f"Supprimer le profil « {name} » ?") == QMessageBox.Yes:
             self.ctx.profiles.delete(name)
             self.ctx.set("active_profile", "Par défaut")
             self.refresh()
@@ -409,12 +409,12 @@ class AnimationsPage(QWidget):
     def _export_profile(self) -> None:
         name = self.profile.currentText()
         path, _ = QFileDialog.getSaveFileName(self, "Exporter le profil", str(Path.home() / f"{name}.gesturecam.json"),
-                                              "Profil GestureCam (*.json)")
+                                              "Profil GCamtools (*.json)")
         if path:
             self.ctx.profiles.export(name, Path(path))
 
     def _import_profile(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Importer un profil", str(Path.home()), "Profil GestureCam (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, "Importer un profil", str(Path.home()), "Profil GCamtools (*.json)")
         if path:
             try:
                 name = self.ctx.profiles.import_file(Path(path))
@@ -422,7 +422,7 @@ class AnimationsPage(QWidget):
                 self.ctx.changed()
                 self.window().refresh_all()
             except Exception as e:
-                QMessageBox.warning(self, "GestureCam", f"Profil invalide : {e}")
+                QMessageBox.warning(self, "GCamtools", f"Profil invalide : {e}")
 
     # ---------------------------------------------------------------- aperçu animé
     def _replay(self) -> None:

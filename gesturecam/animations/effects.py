@@ -1290,6 +1290,11 @@ class ThumbsDownEffect(BubbleReactionEffect):
     default_colors = ["#5b6b8c"]
 
 
+class OkSignEffect(BubbleReactionEffect):
+    emoji = "👌"
+    default_colors = ["#18b76a"]
+
+
 class RainEffect(Effect):
     """Averse : ciel qui s'assombrit, pluie en biais, éclaboussures et un éclair lointain."""
 

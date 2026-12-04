@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   vcam-driver:
-    # Webcam virtuelle native « GestureCam » : Softcam (MIT) adaptée, compilée en 64 et 32 bits
+    # Webcam virtuelle native « GCamtools » : Softcam (MIT) adaptée, compilée en 64 et 32 bits
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - uses: microsoft/setup-msbuild@v2
-      - name: Personnalisation (nom GestureCam, identifiant propre)
+      - name: Personnalisation (nom GCamtools, identifiant propre)
         run: python tools/patch_softcam.py softcam
       - name: Compilation x64 et x86
         working-directory: softcam
@@ -34,8 +34,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force vcam/x64, vcam/x86 | Out-Null
-          Copy-Item softcam/dist/bin/x64/softcam.dll vcam/x64/GestureCamVirtualCam.dll
-          Copy-Item softcam/dist/bin/Win32/softcam.dll vcam/x86/GestureCamVirtualCam.dll
+          Copy-Item softcam/dist/bin/x64/softcam.dll vcam/x64/GCamtoolsVirtualCam.dll
+          Copy-Item softcam/dist/bin/Win32/softcam.dll vcam/x86/GCamtoolsVirtualCam.dll
           Copy-Item softcam/LICENSE vcam/LICENSE-softcam.txt
           Get-ChildItem -Recurse vcam
       - uses: actions/upload-artifact@v4
@@ -83,33 +83,34 @@ jobs:
           if ($log -notmatch "\[OK\]\s+Pipeline") { throw "Pipeline en échec" }
           $global:LASTEXITCODE = 0
 
-      - name: Webcam GestureCam vue par une application tierce
+      - name: Webcam GCamtools vue par une application tierce
         continue-on-error: true
         shell: pwsh
         run: |
-          Start-Process -FilePath regsvr32.exe -ArgumentList '/s', "`"$PWD\assets\vcam\x64\GestureCamVirtualCam.dll`"" -Wait
+          Start-Process -FilePath regsvr32.exe -ArgumentList '/s', "`"$PWD\assets\vcam\x64\GCamtoolsVirtualCam.dll`"" -Wait
           python tools/ci_vcam_test.py
 
-      - name: Construction de GestureCam.exe
+      - name: Construction de GCamtools.exe
         run: pyinstaller gesturecam.spec --noconfirm --clean
 
       - name: Autodiagnostic (exécutable)
         shell: pwsh
         run: |
           $env:GESTURECAM_HOME = "${{ github.workspace }}\gchome_exe"
-          $p = Start-Process -FilePath "dist\GestureCam\GestureCam.exe" -ArgumentList "--selftest" -Wait -PassThru
+          $p = Start-Process -FilePath "dist\GCamtools\GCamtools.exe" -ArgumentList "--selftest" -Wait -PassThru
           $log = Get-Content "$env:GESTURECAM_HOME\logs\gesturecam.log" -Raw
           Write-Output $log
           if ($log -notmatch "\[OK\]\s+MediaPipe") { throw "MediaPipe absent de l'exécutable" }
           if ($log -notmatch "\[OK\]\s+Modèle de main") { throw "Modèle de main en échec dans l'exécutable" }
           if ($log -notmatch "\[OK\]\s+Pipeline") { throw "Pipeline en échec dans l'exécutable" }
+          if ($log -notmatch "\[OK\]\s+Détourage") { throw "Détourage (flou d'arrière-plan) en échec dans l'exécutable" }
           $global:LASTEXITCODE = 0
 
       - name: Archives (portable + pilote)
         shell: pwsh
         run: |
-          Compress-Archive -Path dist\GestureCam -DestinationPath dist\GestureCam-Windows-portable.zip
-          Compress-Archive -Path assets\vcam\* -DestinationPath dist\GestureCam-VirtualCam-driver.zip
+          Compress-Archive -Path dist\GCamtools -DestinationPath dist\GCamtools-Windows-portable.zip
+          Compress-Archive -Path assets\vcam\* -DestinationPath dist\GCamtools-VirtualCam-driver.zip
 
       - name: Installateur (Inno Setup)
         shell: pwsh
@@ -121,11 +122,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GestureCam-Windows
+          name: GCamtools-Windows
           path: |
-            dist/GestureCam-Setup-*.exe
-            dist/GestureCam-Windows-portable.zip
-            dist/GestureCam-VirtualCam-driver.zip
+            dist/GCamtools-Setup-*.exe
+            dist/GCamtools-Windows-portable.zip
+            dist/GCamtools-VirtualCam-driver.zip
             vcam_received.png
           if-no-files-found: warn
 
@@ -135,7 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.2.2-build${{ github.run_number }}"
-          gh release create $tag dist/GestureCam-Setup-1.2.2.exe dist/GestureCam-Windows-portable.zip dist/GestureCam-VirtualCam-driver.zip `
-            --title "GestureCam pour Windows (build ${{ github.run_number }})" `
-            --notes "Installateur (recommandé, installe aussi la webcam GestureCam) : GestureCam-Setup-1.2.2.exe. Version portable : décompressez le .zip, lancez GestureCam.exe puis Paramètres > Installer la webcam GestureCam." --latest
+          $tag = "v2.0.0-build${{ github.run_number }}"
+          gh release create $tag dist/GCamtools-Setup-2.0.0.exe dist/GCamtools-Windows-portable.zip dist/GCamtools-VirtualCam-driver.zip `
+            --title "GCamtools pour Windows (build ${{ github.run_number }})" `
+            --notes "Installateur (recommandé, installe aussi la webcam GCamtools) : GCamtools-Setup-2.0.0.exe. Version portable : décompressez le .zip, lancez GCamtools.exe puis Paramètres > Installer la webcam GCamtools." --latest

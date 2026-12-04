@@ -15,7 +15,7 @@ from .paths import data_dir, default_photo_dir, default_video_dir, profiles_dir
 
 log = logging.getLogger(__name__)
 
-CONFIG_VERSION = 3
+CONFIG_VERSION = 4
 
 
 def default_config() -> dict:
@@ -40,8 +40,6 @@ def default_config() -> dict:
             "pinch_on": 0.30,
             "pinch_off": 0.42,
             "stable_time": 0.10,
-            "swipe_distance": 0.28,
-            "swipe_time": 0.35,
             "spread_threshold": 0.45,
             "show_landmarks": True,
             "show_hud": True,
@@ -60,6 +58,9 @@ def default_config() -> dict:
             "filter_strength": 1.0,
             "favorite_filter": "cinema",
             "vignette": 0.0,  # 0..100
+            "bg_blur": False,
+            "bg_blur_strength": 60.0,
+            "favorites": [],
             "grain": 0.0,
             "bloom": 0.0,
         },
@@ -125,6 +126,22 @@ def migrate(raw: dict) -> dict:
                     b[gid]["action"] = action
                 b[gid]["animation"] = anim
         raw["version"] = 3
+    if v < 4:
+        # nouvelle liste de gestes (GCamtools) : suppression du superflu, voile noir, filtres, OK
+        from ..gestures.catalog import REMOVED_ACTIONS, REMOVED_GESTURES
+
+        defaults = default_bindings()
+        b = raw.setdefault("gestures", {}).setdefault("bindings", {})
+        for gid in list(b):
+            if gid in REMOVED_GESTURES:
+                del b[gid]
+            elif isinstance(b[gid], dict) and b[gid].get("action") in REMOVED_ACTIONS:
+                b[gid]["action"] = "none"
+        for gid in ("FIST", "THREE", "ROCK", "OK", "OPEN_PALM"):
+            b[gid] = defaults[gid]
+        for k in ("swipe_distance", "swipe_time"):
+            raw["gestures"].pop(k, None)
+        raw["version"] = 4
     return raw
 
 
@@ -150,6 +167,10 @@ class Settings:
                 # nouveaux gestes ajoutés dans une version ultérieure
                 for gid, b in default_bindings().items():
                     self.data["gestures"]["bindings"].setdefault(gid, b)
+                from ..gestures.catalog import REMOVED_GESTURES
+
+                for gid in REMOVED_GESTURES:  # deep_merge réintroduit les valeurs par défaut historiques
+                    self.data["gestures"]["bindings"].pop(gid, None)
                 self.revision += 1
         except Exception:  # fichier corrompu : on repart des valeurs par défaut
             log.exception("Paramètres illisibles, valeurs par défaut utilisées")

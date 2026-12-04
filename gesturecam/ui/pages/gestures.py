@@ -250,7 +250,7 @@ class GesturesPage(QWidget):
         self.ctx.set("gestures.bindings", bindings)
 
     def _reset_defaults(self) -> None:
-        if QMessageBox.question(self, "GestureCam", "Rétablir toutes les associations par défaut ?") != QMessageBox.Yes:
+        if QMessageBox.question(self, "GCamtools", "Rétablir toutes les associations par défaut ?") != QMessageBox.Yes:
             return
         bindings = default_bindings()
         for c in self.ctx.settings.get("gestures.custom", []):
@@ -276,10 +276,10 @@ class GesturesPage(QWidget):
     def _learn(self) -> None:
         name = self.learn_name.text().strip()
         if not name:
-            QMessageBox.information(self, "GestureCam", "Donnez un nom au geste avant de l'enregistrer.")
+            QMessageBox.information(self, "GCamtools", "Donnez un nom au geste avant de l'enregistrer.")
             return
         if not self.ctx.pipeline.tracker.ready:
-            QMessageBox.warning(self, "GestureCam", "Le suivi des mains n'est pas prêt (modèle absent ?).")
+            QMessageBox.warning(self, "GCamtools", "Le suivi des mains n'est pas prêt (modèle absent ?).")
             return
         self.ctx.pipeline.start_learning(name)
         self.learn_name.clear()

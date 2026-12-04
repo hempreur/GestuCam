@@ -5,7 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-APP_DIR_NAME = "GestureCam"
+APP_DIR_NAME = "GestureCam"  # dossier de données (inchangé pour conserver les réglages)
+BRAND = "GCamtools"
 
 
 def is_frozen() -> bool:
@@ -70,8 +71,8 @@ def _user_folder(kind: str) -> Path:
 
 
 def default_photo_dir() -> Path:
-    return _user_folder("pictures") / APP_DIR_NAME
+    return _user_folder("pictures") / BRAND
 
 
 def default_video_dir() -> Path:
-    return _user_folder("videos") / APP_DIR_NAME
+    return _user_folder("videos") / BRAND

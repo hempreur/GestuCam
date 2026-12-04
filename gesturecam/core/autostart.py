@@ -7,7 +7,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VALUE = "GestureCam"
+VALUE = "GCamtools"
 
 
 def supported() -> bool:
@@ -43,6 +43,10 @@ def set_enabled(on: bool) -> bool:
 
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            try:
+                winreg.DeleteValue(k, "GestureCam")  # ancien nom de l'application
+            except OSError:
+                pass
             if on:
                 winreg.SetValueEx(k, VALUE, 0, winreg.REG_SZ, command())
             else:

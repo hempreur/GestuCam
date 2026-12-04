@@ -31,7 +31,7 @@ class CapturesPage(QWidget):
 
         left = QVBoxLayout()
         head = QHBoxLayout()
-        head.addWidget(label("Captures", "H1"))
+        head.addWidget(label("Galerie", "H1"))
         head.addStretch()
         self.group = QButtonGroup(self)
         for i, (k, t) in enumerate((("all", "Tout"), ("photo", "Photos"), ("video", "Vidéos"))):
@@ -234,13 +234,13 @@ class CapturesPage(QWidget):
         sel = self.grid.selectedItems()
         if not sel:
             return
-        if QMessageBox.question(self, "GestureCam", f"Supprimer définitivement {len(sel)} fichier(s) ?") != QMessageBox.Yes:
+        if QMessageBox.question(self, "GCamtools", f"Supprimer définitivement {len(sel)} fichier(s) ?") != QMessageBox.Yes:
             return
         for it in sel:
             try:
                 Path(it.data(Qt.UserRole)).unlink()
             except OSError as e:
-                QMessageBox.warning(self, "GestureCam", f"Suppression impossible : {e}")
+                QMessageBox.warning(self, "GCamtools", f"Suppression impossible : {e}")
         self.refresh()
 
     def on_frame(self, img, st) -> None:

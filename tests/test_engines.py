@@ -180,3 +180,16 @@ def test_settings_migration_v1(tmp_path, monkeypatch):
     s = Settings(p)
     assert s.get("camera.width") == 1920 and s.get("hardware.auto_exposure") is True
     assert s.get("enhance.auto_light") is True and "temperature" in s.get("color")
+
+
+def test_background_blur_keeps_person_sharp():
+    from gesturecam.tracking.segmenter import blur_background
+
+    rng = np.random.default_rng(0)
+    out = (rng.random((360, 640, 3)) * 255).astype(np.uint8)
+    mask = np.zeros((144, 256), np.float32)
+    mask[:, 64:192] = 1.0  # personne au centre
+    res = blur_background(out, mask, (0, 0, 640, 360), (640, 360), 80)
+    center = np.abs(res[:, 260:380].astype(int) - out[:, 260:380].astype(int)).mean()
+    border = np.abs(res[:, :100].astype(int) - out[:, :100].astype(int)).mean()
+    assert center < 3 and border > 30

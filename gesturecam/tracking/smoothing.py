@@ -24,6 +24,8 @@ class OneEuroFilter:
         self._x = self._dx = self._t = None
 
     def __call__(self, x: np.ndarray, t: float) -> np.ndarray:
+        if self._x is not None and self._x.shape != x.shape:
+            self.reset()
         if self._x is None or self._t is None:
             self._x, self._dx, self._t = x.copy(), np.zeros_like(x), t
             return x

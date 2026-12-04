@@ -1,265 +1,417 @@
-"""ACCUEIL : aperçu, caméra, suivi, contrôles rapides, geste détecté, zoom et réglages en direct."""
+"""ACCUEIL : aperçu, contrôle par gestes, filtres vidéo et réglages rapides."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import cv2
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
+    QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
 
-from ...animations.library import BUILTIN_BY_ID
-from ...camera.devices import list_cameras
-from ...filters.filters import FILTERS
+from ...filters.filters import FILTERS, ImageProcessor
 from ..app_context import AppContext
-from ..icons import icon
-from ..widgets import LabeledSlider, ProgressRing, VideoView, card, label
+from ..icons import icon, icon_pixmap
+from ..neon import Badge, FilterCard, HandHologram, NeonPanel, RoundIcon, ToggleSwitch
+from ..widgets import VideoView, bgr_to_qimage, label
 
-QUICK_ANIMS = ["hearts", "fireworks", "confetti", "balloons", "light_wave", "particle_burst", "lightning", "festive"]
+# geste -> (icône, titre, sous-titre)
+GESTURE_ROWS = [
+    ("PINCH", "plus", "Zoom +", "Pincez le pouce et l'index"),
+    ("SPREAD", "minus", "Zoom −", "Écartez le pouce et l'index"),
+    ("FIST", "cam_off", "Caméra masquée", "Fermez le poing · ouvrez la main pour revenir"),
+    ("THREE", "three", "Filtre suivant", "Montrez trois doigts"),
+]
+
+QUALITY = [  # libellé, (largeur, hauteur, i/s)
+    ("720p 30FPS", (1280, 720, 30)),
+    ("1080p 30FPS", (1920, 1080, 30)),
+    ("1080p 60FPS", (1920, 1080, 60)),
+    ("1440p 60FPS", (2560, 1440, 60)),
+    ("4K 30FPS", (3840, 2160, 30)),
+    ("4K 60FPS", (3840, 2160, 60)),
+]
+RENDER = [("Auto", "balanced"), ("Qualité", "quality"), ("Économie", "eco")]
+
+
+class RoundButton(QPushButton):
+    """Bouton rond translucide posé sur l'aperçu ; variante « record » rouge."""
+
+    def __init__(self, ic: str, size: int = 56, record: bool = False, tip: str = "", parent=None):
+        super().__init__(parent)
+        self.ic, self.record = ic, record
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(tip)
+        self.setObjectName("Ghost")
+        self.active = False
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(3, 3, self.width() - 6, self.height() - 6)
+        if self.record:
+            p.setPen(QColor(255, 255, 255, 230))
+            p.setBrush(QColor(8, 14, 34, 200))
+            p.drawEllipse(r)
+            inner = r.adjusted(7, 7, -7, -7)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 40, 70) if not self.isDown() else QColor(220, 20, 50))
+            if self.active:  # en cours d'enregistrement : carré
+                q = inner.adjusted(inner.width() * 0.22, inner.height() * 0.22, -inner.width() * 0.22, -inner.height() * 0.22)
+                p.drawRoundedRect(q, 6, 6)
+            else:
+                p.drawEllipse(inner)
+            return
+        p.setPen(QColor(150, 190, 255, 190) if not self.active else QColor(90, 230, 160))
+        p.setBrush(QColor(8, 14, 34, 190) if not self.underMouse() else QColor(30, 60, 140, 220))
+        p.drawEllipse(r)
+        pm = icon_pixmap(self.ic, "#9dffcf" if self.active else "#ffffff", int(self.width() * 0.42))
+        s = pm.deviceIndependentSize()
+        p.drawPixmap(QPointF(r.center().x() - s.width() / 2, r.center().y() - s.height() / 2), pm)
+
+
+class PreviewArea(QWidget):
+    """Aperçu vidéo + pastilles et commandes superposées."""
+
+    def __init__(self, ctx: AppContext, parent=None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.view = VideoView(self, radius=16)
+        self.rec = Badge("LIVE", parent=self)
+        self.rec.set_dot(QColor(46, 229, 157))
+        self.res = Badge("—", parent=self)
+        self.btn_photo = RoundButton("photo", 56, tip="Prendre une photo", parent=self)
+        self.btn_rec = RoundButton("record", 76, record=True, tip="Démarrer / arrêter l'enregistrement", parent=self)
+        self.btn_vcam = RoundButton("broadcast", 56, tip="Webcam GCamtools : activer / couper (Zoom, Teams, Discord…)", parent=self)
+        self.btn_full = RoundButton("fullscreen", 46, tip="Plein écran (Échap pour quitter)", parent=self)
+        self.btn_photo.clicked.connect(ctx.pipeline.take_photo)
+        self.btn_rec.clicked.connect(ctx.pipeline.toggle_record)
+        self.btn_vcam.clicked.connect(lambda: ctx.pipeline.set_virtual_camera(not ctx.pipeline.vcam.running))
+
+    def resizeEvent(self, e):
+        w, h = self.width(), self.height()
+        self.view.setGeometry(0, 0, w, h)
+        self.rec.adjustSize()
+        self.rec.move(18, 16)
+        self.res.adjustSize()
+        self.res.move(w - self.res.width() - 18, 16)
+        y = h - 96
+        cx = w // 2
+        self.btn_rec.move(cx - 38, y)
+        self.btn_photo.move(cx - 38 - 20 - 56, y + 10)
+        self.btn_vcam.move(cx + 38 + 20, y + 10)
+        self.btn_full.move(w - 46 - 18, h - 46 - 18)
+        super().resizeEvent(e)
 
 
 class HomePage(QWidget):
     def __init__(self, ctx: AppContext):
         super().__init__()
         self.ctx = ctx
+        self.proc = ImageProcessor()
         s = ctx.settings
-        root = QHBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 18)
-        root.setSpacing(18)
+        root = QGridLayout(self)
+        root.setContentsMargins(4, 0, 14, 10)
+        root.setHorizontalSpacing(6)
+        root.setVerticalSpacing(4)
 
-        # ------------------------------------------------ colonne aperçu
-        left = QVBoxLayout()
-        left.setSpacing(12)
-        head = QHBoxLayout()
-        head.addWidget(label("Studio", "H1"))
-        head.addStretch()
-        self.res_chip = label("—", "Chip")
-        head.addWidget(self.res_chip)
-        left.addLayout(head)
-        self.view = VideoView()
-        left.addWidget(self.view, 1)
+        # ------------------------------------------------------------ aperçu
+        pv = NeonPanel(margins=(14, 14, 14, 14), strong=True)
+        self.preview = PreviewArea(ctx)
+        pv.layout().addWidget(self.preview)
+        self.preview.btn_full.clicked.connect(lambda: self.window().show_fullscreen_preview())
+        root.addWidget(pv, 0, 0)
 
-        bar_card, bar = card()
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        self.btn_photo = self._round("photo", "Prendre une photo (geste : signe V)")
-        self.btn_photo.clicked.connect(ctx.pipeline.take_photo)
-        self.btn_rec = self._round("record", "Démarrer / arrêter l'enregistrement (geste : shaka maintenu)", checkable=True)
-        self.btn_rec.clicked.connect(lambda: ctx.pipeline.toggle_record())
-        row.addWidget(self.btn_photo)
-        row.addWidget(self.btn_rec)
-        row.addSpacing(12)
-        zo = QPushButton(icon("zoom_out"), "")
-        zo.setToolTip("Dézoomer")
-        zo.clicked.connect(lambda: ctx.pipeline.set_zoom(max(1.0, ctx.pipeline.viewport.target_zoom / 1.25)))
-        row.addWidget(zo)
-        self.zoom = QSlider(Qt.Horizontal)
-        self.zoom.setRange(100, 400)
-        self.zoom.setToolTip("Zoom numérique")
-        self.zoom.setMinimumWidth(140)
-        self.zoom.sliderMoved.connect(lambda v: ctx.pipeline.set_zoom(v / 100))
-        row.addWidget(self.zoom, 1)
-        zi = QPushButton(icon("zoom_in"), "")
-        zi.setToolTip("Zoomer")
-        zi.clicked.connect(lambda: ctx.pipeline.set_zoom(ctx.pipeline.viewport.target_zoom * 1.25))
-        row.addWidget(zi)
-        self.zoom_lbl = label("×1.0", "Muted")
-        self.zoom_lbl.setMinimumWidth(42)
-        row.addWidget(self.zoom_lbl)
-        rst = QPushButton(icon("reset"), " Recentrer")
-        rst.setToolTip("Réinitialiser zoom et cadrage (geste : main ouverte maintenue)")
-        rst.clicked.connect(ctx.pipeline.reset_zoom)
-        row.addWidget(rst)
-        row.addSpacing(12)
-        self.btn_mirror = QPushButton(icon("mirror"), " Miroir")
-        self.btn_mirror.setCheckable(True)
-        self.btn_mirror.setChecked(bool(s.get("camera.mirror", True)))
-        self.btn_mirror.toggled.connect(lambda v: ctx.set("camera.mirror", v))
-        row.addWidget(self.btn_mirror)
-        self.btn_vcam = QPushButton(icon("broadcast"), " Caméra virtuelle")
-        self.btn_vcam.setObjectName("Primary")
-        self.btn_vcam.setCheckable(True)
-        self.btn_vcam.setToolTip("Envoie l'image finale (zoom, filtres, animations) aux autres logiciels")
-        self.btn_vcam.clicked.connect(lambda on: ctx.pipeline.set_virtual_camera(on))
-        row.addWidget(self.btn_vcam)
-        bar.addLayout(row)
-        left.addWidget(bar_card)
-        root.addLayout(left, 1)
+        # ------------------------------------------------------------ contrôle par gestes
+        gp = NeonPanel(margins=(24, 20, 24, 20))
+        gp.setFixedWidth(470)
+        gl = gp.layout()
+        hr = QHBoxLayout()
+        hic = QLabel()
+        hic.setPixmap(icon_pixmap("hand", "#ffffff", 30))
+        hr.addWidget(hic)
+        hr.addWidget(label("Contrôle par Gestes", "H2"))
+        hr.addStretch()
+        self.g_state = label("Activé", "H3")
+        hr.addWidget(self.g_state)
+        self.g_toggle = ToggleSwitch(bool(s.get("tracking.enabled", True)))
+        self.g_toggle.toggled.connect(self._toggle_tracking)
+        hr.addWidget(self.g_toggle)
+        gl.addLayout(hr)
+        gl.addWidget(label("Utilisez vos mains pour contrôler votre caméra !", "Tagline"))
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        self.holo = HandHologram()
+        body.addWidget(self.holo, 5)
+        rows = QVBoxLayout()
+        rows.setSpacing(12)
+        self.g_icons: dict[str, RoundIcon] = {}
+        for gid, ic, title, sub in GESTURE_ROWS:
+            r = QHBoxLayout()
+            ri = RoundIcon(icon_pixmap(ic, "#ffffff", 22), 50)
+            self.g_icons[gid] = ri
+            r.addWidget(ri)
+            tv = QVBoxLayout()
+            tv.setSpacing(0)
+            tv.addWidget(label(title, "H3"))
+            tv.addWidget(label(sub, "Small", wrap=True))
+            r.addLayout(tv, 1)
+            rows.addLayout(r)
+        rows.addStretch()
+        body.addLayout(rows, 6)
+        gl.addLayout(body, 1)
+        sr = QHBoxLayout()
+        sr.addWidget(label("Sensibilité", "H3"))
+        self.sens = QSlider(Qt.Horizontal)
+        self.sens.setRange(0, 100)
+        self.sens.valueChanged.connect(self._sens_changed)
+        sr.addWidget(self.sens, 1)
+        self.sens_lbl = QLabel("70%")
+        self.sens_lbl.setFixedWidth(64)
+        self.sens_lbl.setAlignment(Qt.AlignCenter)
+        self.sens_lbl.setStyleSheet("background: rgba(8,16,40,0.95); border: 1px solid rgba(70,140,255,0.5); border-radius: 10px; padding: 6px;")
+        sr.addWidget(self.sens_lbl)
+        gl.addLayout(sr)
+        adv = QPushButton(icon("settings", size=20), "   Paramètres avancés")
+        adv.setMinimumHeight(52)
+        adv.setStyleSheet("font-size: 16px; text-align: center;")
+        adv.clicked.connect(lambda: self.window().go(2))
+        gl.addWidget(adv)
+        root.addWidget(gp, 0, 1)
 
-        # ------------------------------------------------ colonne de droite
-        side = QWidget()
-        side.setFixedWidth(330)
-        sl = QVBoxLayout(side)
-        sl.setContentsMargins(0, 0, 6, 0)
-        sl.setSpacing(12)
-
-        c, l = card(hi=True)
-        l.addWidget(label("Geste détecté", "Small"))
-        g = QHBoxLayout()
-        self.ring = ProgressRing(52)
-        g.addWidget(self.ring)
-        gv = QVBoxLayout()
-        self.gesture_lbl = label("Aucune main", "H2")
-        self.hands_lbl = label("—", "Small")
-        gv.addWidget(self.gesture_lbl)
-        gv.addWidget(self.hands_lbl)
-        g.addLayout(gv, 1)
-        l.addLayout(g)
-        self.track = QCheckBox("Suivi des mains")
-        self.track.setChecked(bool(s.get("tracking.enabled", True)))
-        self.track.toggled.connect(lambda v: ctx.set("tracking.enabled", v))
-        l.addWidget(self.track)
-        self.track_status = label("", "Small", wrap=True)
-        l.addWidget(self.track_status)
-        sl.addWidget(c)
-
-        c, l = card()
-        l.addWidget(label("Caméra", "H2"))
-        cr = QHBoxLayout()
-        self.cam_combo = QComboBox()
-        self.cam_combo.activated.connect(self._camera_chosen)
-        cr.addWidget(self.cam_combo, 1)
-        ref = QPushButton(icon("reset"), "")
-        ref.setToolTip("Actualiser la liste des caméras")
-        ref.clicked.connect(self.refresh_cameras)
-        cr.addWidget(ref)
-        l.addLayout(cr)
-        self.cam_status = label("", "Small", wrap=True)
-        l.addWidget(self.cam_status)
-        sl.addWidget(c)
-
-        c, l = card()
-        l.addWidget(label("Réglages en direct", "H2"))
-        self.filter_combo = QComboBox()
+        # ------------------------------------------------------------ filtres vidéo
+        fp = NeonPanel(margins=(22, 16, 22, 14))
+        fl = fp.layout()
+        fh = QHBoxLayout()
+        wic = QLabel()
+        wic.setPixmap(icon_pixmap("wand", "#7fd4ff", 28))
+        fh.addWidget(wic)
+        fh.addWidget(label("Filtres vidéo", "H2"))
+        fh.addStretch()
+        self.search = QLineEdit()
+        self.search.setObjectName("Search")
+        self.search.setPlaceholderText("Rechercher un filtre…")
+        self.search.addAction(icon("search", "#9fb4e0", 16), QLineEdit.LeadingPosition)
+        self.search.textChanged.connect(self._filter_cards)
+        fh.addWidget(self.search)
+        self.fav = QPushButton(icon("star_fill", "#ffc83d", 18), " Favoris")
+        self.fav.setCheckable(True)
+        self.fav.setStyleSheet("QPushButton { border-radius: 18px; padding: 8px 16px; } "
+                               "QPushButton:checked { background: rgba(255,200,60,0.22); border-color: #ffc83d; }")
+        self.fav.toggled.connect(self._filter_cards)
+        fh.addWidget(self.fav)
+        fl.addLayout(fh)
+        strip = QWidget()
+        self.cards_lay = QHBoxLayout(strip)
+        self.cards_lay.setContentsMargins(0, 0, 0, 0)
+        self.cards_lay.setSpacing(6)
+        self.cards: dict[str, FilterCard] = {}
         for fid, name in FILTERS:
-            self.filter_combo.addItem(name, fid)
-        self.filter_combo.currentIndexChanged.connect(lambda _: ctx.set("image.filter", self.filter_combo.currentData()))
-        l.addWidget(self.filter_combo)
-        self.auto_light = QCheckBox("Lumière et couleurs automatiques")
-        self.auto_light.setToolTip("Corrige automatiquement une image sombre et les couleurs (écran Image pour affiner)")
-        self.auto_light.toggled.connect(self._auto_toggled)
-        l.addWidget(self.auto_light)
-        self.sliders = {}
-        for key, name in (("brightness", "Luminosité"), ("contrast", "Contraste"), ("saturation", "Saturation")):
-            sld = LabeledSlider(name, -100, 100, s.get(f"image.{key}", 0))
-            sld.valueChanged.connect(lambda v, k=key: ctx.set(f"image.{k}", v))
-            self.sliders[key] = sld
-            l.addWidget(sld)
-        sl.addWidget(c)
-
-        c, l = card()
-        l.addWidget(label("Animations express", "H2"))
-        grid = QGridLayout()
-        grid.setSpacing(6)
-        for i, aid in enumerate(QUICK_ANIMS):
-            b = QPushButton(BUILTIN_BY_ID[aid].name)
-            b.clicked.connect(lambda _=False, a=aid: ctx.pipeline.trigger_animation(a, (0.5, 0.55), {"force": True}))
-            grid.addWidget(b, i // 2, i % 2)
-        l.addLayout(grid)
-        sl.addWidget(c)
-
-        c, l = card()
-        l.addWidget(label("Performances", "H2"))
-        self.perf = label("—", "Small", wrap=True)
-        l.addWidget(self.perf)
-        sl.addWidget(c)
-        sl.addStretch()
-
+            c = FilterCard(fid, "Aucun filtre" if fid == "none" else name)
+            c.clicked.connect(self._choose_filter)
+            c.favorite_toggled.connect(self._toggle_favorite)
+            self.cards[fid] = c
+            self.cards_lay.addWidget(c)
+        self.cards_lay.addStretch()
         sc = QScrollArea()
-        sc.setWidget(side)
+        sc.setWidget(strip)
         sc.setWidgetResizable(True)
-        sc.setFixedWidth(346)
-        root.addWidget(sc)
+        sc.setFixedHeight(146)
+        sc.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        fl.addWidget(sc)
+        root.addWidget(fp, 1, 0)
 
-        self.refresh_cameras()
+        # ------------------------------------------------------------ réglages rapides
+        qp = NeonPanel(margins=(22, 16, 22, 16))
+        qp.setFixedWidth(470)
+        ql = qp.layout()
+        qh = QHBoxLayout()
+        sic = QLabel()
+        sic.setPixmap(icon_pixmap("filters", "#7fd4ff", 26))
+        qh.addWidget(sic)
+        qh.addWidget(label("Réglages rapides", "H2"))
+        qh.addStretch()
+        ql.addLayout(qh)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+        grid.addWidget(label("Qualité vidéo"), 0, 0)
+        self.quality = QComboBox()
+        for name, val in QUALITY:
+            self.quality.addItem(name, val)
+        self.quality.activated.connect(self._quality_chosen)
+        grid.addWidget(self.quality, 0, 1)
+        grid.addWidget(label("Mode rendu"), 1, 0)
+        self.render_mode = QComboBox()
+        for name, val in RENDER:
+            self.render_mode.addItem(name, val)
+        self.render_mode.activated.connect(lambda _i: ctx.set("performance.mode", self.render_mode.currentData()))
+        grid.addWidget(self.render_mode, 1, 1)
+        self.t_blur = ToggleSwitch()
+        self.t_blur.toggled.connect(lambda v: ctx.set("image.bg_blur", v))
+        self.t_beauty = ToggleSwitch()
+        self.t_beauty.toggled.connect(self._beauty)
+        self.t_auto = ToggleSwitch()
+        self.t_auto.toggled.connect(self._auto_light)
+        for i, (text, sw) in enumerate((("Arrière-plan flou", self.t_blur), ("Beauté visage", self.t_beauty),
+                                        ("Auto-exposition", self.t_auto)), start=2):
+            grid.addWidget(label(text), i, 0)
+            grid.addWidget(sw, i, 1, Qt.AlignRight)
+        grid.setColumnStretch(1, 1)
+        ql.addLayout(grid)
+        more = QPushButton(icon("settings", "#ffffff", 18), "  Plus de paramètres  →")
+        more.setObjectName("Primary")
+        more.setMinimumHeight(46)
+        more.clicked.connect(lambda: self.window().go(4))
+        ql.addWidget(more)
+        root.addWidget(qp, 1, 1)
+        root.setRowStretch(0, 1)
+        root.setColumnStretch(0, 1)
+
+        self._thumb_timer = QTimer(self)
+        self._thumb_timer.timeout.connect(self._update_thumbs)
+        self._thumb_timer.start(1500)
+        QShortcut(QKeySequence("F11"), self, activated=lambda: self.window().show_fullscreen_preview())
         self.refresh()
 
-    def _round(self, ic: str, tip: str, checkable: bool = False) -> QPushButton:
-        b = QPushButton(icon(ic, size=24), "")
-        b.setObjectName("Round")
-        b.setToolTip(tip)
-        b.setCheckable(checkable)
-        return b
+    # ------------------------------------------------------------ actions
+    def _toggle_tracking(self, on: bool) -> None:
+        self.ctx.set("tracking.enabled", on)
+        self.g_state.setText("Activé" if on else "Désactivé")
 
-    # ------------------------------------------------------------------
-    def refresh_cameras(self) -> None:
-        self.cam_combo.blockSignals(True)
-        self.cam_combo.clear()
-        cur = int(self.ctx.settings.get("camera.index", 0))
-        try:
-            cams = list_cameras()
-        except Exception:
-            cams = []
-        for d in cams:
-            if d.is_virtual:
-                continue  # évite de se filmer soi-même
-            self.cam_combo.addItem(d.name, d.index)
-        if self.cam_combo.count() == 0:
-            self.cam_combo.addItem("Caméra 0", 0)
-        i = self.cam_combo.findData(cur)
-        self.cam_combo.setCurrentIndex(max(0, i))
-        self.cam_combo.blockSignals(False)
+    def _sens_changed(self, v: int) -> None:
+        self.sens_lbl.setText(f"{v}%")
+        self.ctx.set("gestures.sensitivity", round(0.5 + v / 100.0, 2))  # 50 % = sensibilité normale
 
-    def _camera_chosen(self, _i: int) -> None:
-        self.ctx.set("camera.index", int(self.cam_combo.currentData()))
+    def _quality_chosen(self, _i: int) -> None:
+        w, h, fps = self.quality.currentData()
+        s = self.ctx
+        s.set("camera.width", w)
+        s.set("camera.height", h)
+        s.set("camera.fps", fps)
+        s.set("output.width", w)
+        s.set("output.height", h)
+        s.set("output.fps", fps)
         self.ctx.pipeline.restart_camera()
+        if self.ctx.pipeline.vcam.running:
+            self.ctx.pipeline.set_virtual_camera(True)
 
-    def _auto_toggled(self, on: bool) -> None:
+    def _beauty(self, on: bool) -> None:
+        self.ctx.set("enhance.skin", 35.0 if on else 0.0)
+        self.ctx.set("enhance_preset", "custom")
+
+    def _auto_light(self, on: bool) -> None:
         self.ctx.set("enhance.auto_light", on)
         self.ctx.set("enhance.auto_wb", on)
 
+    def _choose_filter(self, fid: str) -> None:
+        self.ctx.set("image.filter", fid)
+        self._mark_selected()
+
+    def _toggle_favorite(self, fid: str) -> None:
+        if fid == "none":
+            return
+        favs = list(self.ctx.settings.get("image.favorites", []))
+        if fid in favs:
+            favs.remove(fid)
+        else:
+            favs.append(fid)
+        self.ctx.set("image.favorites", favs)
+        self._mark_selected()
+        self._filter_cards()
+
+    def _filter_cards(self, *_a) -> None:
+        q = self.search.text().strip().lower()
+        favs = set(self.ctx.settings.get("image.favorites", []))
+        for fid, c in self.cards.items():
+            ok = (not q or q in c.name.lower()) and (not self.fav.isChecked() or fid in favs or fid == "none")
+            c.setVisible(ok)
+
+    def _mark_selected(self) -> None:
+        cur = self.ctx.settings.get("image.filter", "none")
+        favs = set(self.ctx.settings.get("image.favorites", []))
+        for fid, c in self.cards.items():
+            c.selected = fid == cur
+            c.favorite = fid in favs
+            c.update()
+
+    def _update_thumbs(self) -> None:
+        if not self.isVisible():
+            return
+        src = self.ctx.pipeline.last_output
+        if src is None:
+            return
+        small = cv2.resize(src, (200, 112), interpolation=cv2.INTER_AREA)
+        for fid, c in self.cards.items():
+            if fid == "none" or not c.isVisible():
+                continue
+            try:
+                c.set_pixmap(QPixmap.fromImage(bgr_to_qimage(self.proc.apply_filter(small, fid, 1.0))))
+            except Exception:
+                pass
+
     def refresh(self) -> None:
         s = self.ctx.settings
-        self.auto_light.blockSignals(True)
-        self.auto_light.setChecked(bool(s.get("enhance.auto_light", True)))
-        self.auto_light.blockSignals(False)
-        self.filter_combo.blockSignals(True)
-        self.filter_combo.setCurrentIndex(max(0, self.filter_combo.findData(s.get("image.filter", "none"))))
-        self.filter_combo.blockSignals(False)
-        for k, sld in self.sliders.items():
-            sld.set_value(s.get(f"image.{k}", 0))
-        self.track.blockSignals(True)
-        self.track.setChecked(bool(s.get("tracking.enabled", True)))
-        self.track.blockSignals(False)
-        self.btn_mirror.blockSignals(True)
-        self.btn_mirror.setChecked(bool(s.get("camera.mirror", True)))
-        self.btn_mirror.blockSignals(False)
+        widgets = (self.g_toggle, self.t_blur, self.t_beauty, self.t_auto, self.sens, self.quality, self.render_mode)
+        for w in widgets:
+            w.blockSignals(True)
+        self.g_toggle.setChecked(bool(s.get("tracking.enabled", True)))
+        self.g_state.setText("Activé" if self.g_toggle.isChecked() else "Désactivé")
+        self.t_blur.setChecked(bool(s.get("image.bg_blur", False)))
+        self.t_beauty.setChecked(float(s.get("enhance.skin", 0)) > 0.5)
+        self.t_auto.setChecked(bool(s.get("enhance.auto_light", True)))
+        for t in (self.g_toggle, self.t_blur, self.t_beauty, self.t_auto):
+            t._pos = 1.0 if t.isChecked() else 0.0
+            t.update()
+        v = int(round((float(s.get("gestures.sensitivity", 1.0)) - 0.5) * 100))
+        self.sens.setValue(max(0, min(100, v)))
+        self.sens_lbl.setText(f"{self.sens.value()}%")
+        key = (s.get("camera.width"), s.get("camera.height"), s.get("camera.fps"))
+        idx = next((i for i, (_n, val) in enumerate(QUALITY) if tuple(val) == tuple(key)), -1)
+        if idx < 0:
+            self.quality.addItem(f"{key[1]}p {key[2]}FPS", key)
+            idx = self.quality.count() - 1
+        self.quality.setCurrentIndex(idx)
+        self.render_mode.setCurrentIndex(max(0, self.render_mode.findData(s.get("performance.mode", "balanced"))))
+        for w in widgets:
+            w.blockSignals(False)
+        self._mark_selected()
+        self._filter_cards()
 
+    # ------------------------------------------------------------ flux
     def on_frame(self, img, st) -> None:
-        self.view.set_image(img)
-        self.res_chip.setText(f"{img.width()}×{img.height()} · {st.fps:.0f} i/s")
-        if not self.zoom.isSliderDown():
-            self.zoom.blockSignals(True)
-            self.zoom.setValue(int(st.zoom * 100))
-            self.zoom.blockSignals(False)
-        self.zoom_lbl.setText(f"×{st.zoom:.1f}")
-        if st.gesture:
-            self.gesture_lbl.setText(st.gesture_label)
+        pv = self.preview
+        pv.view.set_image(img)
+        h = int(self.ctx.settings.get("output.height", 1080))
+        name = "4K" if h >= 2160 else f"{h}p"
+        pv.res.setText(f"{name} {st.fps:.0f}FPS")
+        pv.res.adjustSize()
+        pv.res.move(pv.width() - pv.res.width() - 18, 16)
+        if st.recording:
+            t = int(st.rec_time)
+            pv.rec.setText(f"REC {t // 60:02d}:{t % 60:02d}")
+            pv.rec.set_dot(QColor(255, 40, 70) if int(st.rec_time * 2) % 2 == 0 else QColor(120, 20, 40))
+        elif st.privacy:
+            pv.rec.setText("CAMÉRA MASQUÉE")
+            pv.rec.set_dot(QColor(255, 180, 60))
         else:
-            self.gesture_lbl.setText("Main détectée" if st.hands else "Aucune main")
-        self.ring.set_value(st.progress if st.gesture else 0, st.progress >= 1)
-        self.hands_lbl.setText(f"{st.hands} main(s) · analyse {st.infer_ms:.0f} ms")
-        self.btn_rec.blockSignals(True)
-        self.btn_rec.setChecked(st.recording)
-        self.btn_rec.setIcon(icon("stop" if st.recording else "record", "#ff4d5e" if st.recording else "#e9ecf5", 24))
-        self.btn_rec.blockSignals(False)
-        self.btn_vcam.blockSignals(True)
-        self.btn_vcam.setChecked(st.vcam)
-        self.btn_vcam.blockSignals(False)
-        self.perf.setText(
-            f"Sortie : {st.fps:.0f} i/s · Caméra : {st.camera_fps:.0f} i/s\n"
-            f"Traitement : {st.frame_ms:.1f} ms · Latence : {st.latency_ms:.0f} ms\n"
-            f"Animations : {st.anim_ms:.1f} ms · {st.particles} particules"
-            + ("\nDécodage parallèle actif" if st.decode_parallel else "")
-            + ("\nMode allégé (haute définition)" if st.fast else "")
-        )
+            pv.rec.setText("LIVE")
+            pv.rec.set_dot(QColor(46, 229, 157))
+        pv.rec.adjustSize()
+        if pv.btn_rec.active != st.recording:
+            pv.btn_rec.active = st.recording
+            pv.btn_rec.update()
+        if pv.btn_vcam.active != st.vcam:
+            pv.btn_vcam.active = st.vcam
+            pv.btn_vcam.update()
+        hands = self.ctx.pipeline.last_state.hands
+        self.holo.set_hand(hands[0].landmarks if hands else None)
+        self.holo.label = st.gesture_label if st.gesture else ("Main détectée" if st.hands else "")
+        for gid, ri in self.g_icons.items():
+            ri.set_active(st.gesture == gid)
 
     def on_event(self, kind: str, data) -> None:
-        if kind == "camera":
-            self.cam_status.setText(data.message)
-            if data.state != "running":
-                self.view.set_placeholder(data.message)
-        elif kind == "tracker_error":
-            self.track_status.setText("⚠ " + str(data))
-        elif kind == "tracker_ok":
-            self.track_status.setText("")
-        elif kind == "settings_changed":
+        if kind == "settings_changed":
             self.refresh()
+        elif kind == "camera" and data.state != "running":
+            self.preview.view.set_placeholder(data.message)

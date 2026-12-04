@@ -113,8 +113,8 @@ class SettingsPage(QWidget):
         self.native_lbl = label("", "Small", wrap=True)
         l.addWidget(self.native_lbl)
         nr = QHBoxLayout()
-        self.native_btn = QPushButton(icon("camera", size=16), " Installer la webcam GestureCam")
-        self.native_btn.setToolTip("Ajoute à Windows une webcam nommée « GestureCam », visible dans tous les logiciels "
+        self.native_btn = QPushButton(icon("camera", size=16), " Installer la webcam GCamtools")
+        self.native_btn.setToolTip("Ajoute à Windows une webcam nommée « GCamtools », visible dans tous les logiciels "
                                    "(droits administrateur demandés une seule fois)")
         self.native_btn.clicked.connect(self._install_native)
         nr.addWidget(self.native_btn)
@@ -131,7 +131,7 @@ class SettingsPage(QWidget):
         self.vc_btn.clicked.connect(lambda: ctx.pipeline.set_virtual_camera(not ctx.pipeline.vcam.running))
         r.addWidget(self.vc_btn)
         l.addLayout(r)
-        l.addWidget(label("Dans Zoom, Teams, Discord, Meet, OBS ou votre navigateur, choisissez la webcam « GestureCam ». "
+        l.addWidget(label("Dans Zoom, Teams, Discord, Meet, OBS ou votre navigateur, choisissez la webcam « GCamtools ». "
                           "Démarrez d'abord la caméra virtuelle ici, puis sélectionnez-la dans le logiciel.", "Small", wrap=True))
         grid.addWidget(c, 0, 1)
 
@@ -168,7 +168,7 @@ class SettingsPage(QWidget):
             self.perf.addItem(v, k)
         self.perf.currentIndexChanged.connect(lambda _: ctx.set("performance.mode", self.perf.currentData()))
         l.addWidget(self.perf)
-        l.addWidget(label("Économie : analyse des mains en 480 px, animations allégées, pas de flou lumineux. "
+        l.addWidget(label("Économie : analyse des mains en 512 px, animations allégées, pas de flou lumineux. "
                           "Pour un PC modeste, choisissez aussi une capture 960×540 à 30 i/s.", "Small", wrap=True))
         self.maxp = LabeledSlider("Particules maximum à l'écran", 300, 4000, s.get("animations.max_particles", 1500), 100)
         self.maxp.valueChanged.connect(lambda v: ctx.set("animations.max_particles", int(v)))
@@ -189,7 +189,7 @@ class SettingsPage(QWidget):
         # ---------------------------------------------------------------- préférences
         c, l = card()
         l.addWidget(label("Préférences", "H2"))
-        self.auto = QCheckBox("Lancer GestureCam au démarrage de Windows")
+        self.auto = QCheckBox("Lancer GCamtools au démarrage de Windows")
         self.auto.setEnabled(autostart.supported())
         self.auto.toggled.connect(self._autostart)
         l.addWidget(self.auto)
@@ -212,7 +212,7 @@ class SettingsPage(QWidget):
             "Aucune image ni vidéo n'est envoyée sur Internet et l'application ne contient aucune télémétrie. "
             "Le seul accès réseau possible est le téléchargement initial du modèle de main officiel MediaPipe.",
             "Muted", wrap=True))
-        l.addWidget(label(f"GestureCam {__version__} · Données : {data_dir()}", "Small", wrap=True))
+        l.addWidget(label(f"GCamtools {__version__} · Données : {data_dir()}", "Small", wrap=True))
         grid.addWidget(c, 2, 1)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
@@ -295,18 +295,18 @@ class SettingsPage(QWidget):
         from ...output import native_vcam as nv
 
         if not autostart.supported():
-            self.native_lbl.setText("Webcam GestureCam native : disponible uniquement sous Windows.")
+            self.native_lbl.setText("Webcam GCamtools native : disponible uniquement sous Windows.")
             self.native_btn.setEnabled(False)
             self.native_rm.setEnabled(False)
             return
         if nv.is_registered():
-            self.native_lbl.setText("✔ Webcam « GestureCam » installée : elle apparaît dans tous vos logiciels.")
-            self.native_btn.setText(" Réinstaller la webcam GestureCam")
+            self.native_lbl.setText("✔ Webcam « GCamtools » installée : elle apparaît dans tous vos logiciels.")
+            self.native_btn.setText(" Réinstaller la webcam GCamtools")
             self.native_rm.setEnabled(True)
         else:
-            self.native_lbl.setText("Webcam « GestureCam » non installée. Installez-la pour que tous les logiciels "
+            self.native_lbl.setText("Webcam « GCamtools » non installée. Installez-la pour que tous les logiciels "
                                     "la reconnaissent sous ce nom.")
-            self.native_btn.setText(" Installer la webcam GestureCam")
+            self.native_btn.setText(" Installer la webcam GCamtools")
             self.native_rm.setEnabled(False)
 
     def _install_native(self) -> None:
@@ -315,15 +315,15 @@ class SettingsPage(QWidget):
         from ...output import native_vcam as nv
 
         if nv.dll_path("x64") is None:
-            r = QMessageBox.question(self, "GestureCam", "Le pilote de la webcam GestureCam n'est pas présent dans cette "
-                                     "installation. Le télécharger depuis la page GitHub de GestureCam ?")
+            r = QMessageBox.question(self, "GCamtools", "Le pilote de la webcam GCamtools n'est pas présent dans cette "
+                                     "installation. Le télécharger depuis la page GitHub de GCamtools ?")
             if r != QMessageBox.Yes:
                 return
             try:
                 QApplication.setOverrideCursor(Qt.WaitCursor)
                 nv.download_driver()
             except Exception as e:
-                QMessageBox.warning(self, "GestureCam", f"Téléchargement impossible : {e}")
+                QMessageBox.warning(self, "GCamtools", f"Téléchargement impossible : {e}")
                 return
             finally:
                 QApplication.restoreOverrideCursor()
@@ -333,25 +333,25 @@ class SettingsPage(QWidget):
         try:
             ok = nv.install()
         except Exception as e:
-            QMessageBox.warning(self, "GestureCam", f"Installation impossible : {e}")
+            QMessageBox.warning(self, "GCamtools", f"Installation impossible : {e}")
         if ok:
             self.ctx.set("virtual_camera.backend", "auto")
-            QMessageBox.information(self, "GestureCam", "La webcam « GestureCam » est installée.\n\n"
-                                    "Démarrez la caméra virtuelle, puis choisissez « GestureCam » dans Zoom, Teams, "
+            QMessageBox.information(self, "GCamtools", "La webcam « GCamtools » est installée.\n\n"
+                                    "Démarrez la caméra virtuelle, puis choisissez « GCamtools » dans Zoom, Teams, "
                                     "Discord, Meet… (redémarrez ces logiciels s'ils étaient ouverts).")
             self.ctx.pipeline.set_virtual_camera(True)
         else:
             if was_running:
                 self.ctx.pipeline.set_virtual_camera(True)
             if not nv.is_registered():
-                QMessageBox.warning(self, "GestureCam", "L'installation a été annulée ou a échoué "
+                QMessageBox.warning(self, "GCamtools", "L'installation a été annulée ou a échoué "
                                     "(l'autorisation administrateur est nécessaire).")
         self.refresh()
 
     def _uninstall_native(self) -> None:
         from ...output import native_vcam as nv
 
-        if QMessageBox.question(self, "GestureCam", "Retirer la webcam « GestureCam » de Windows ?") != QMessageBox.Yes:
+        if QMessageBox.question(self, "GCamtools", "Retirer la webcam « GCamtools » de Windows ?") != QMessageBox.Yes:
             return
         self.ctx.pipeline.set_virtual_camera(False)
         nv.uninstall()
@@ -359,11 +359,11 @@ class SettingsPage(QWidget):
 
     def _autostart(self, on: bool) -> None:
         if not autostart.set_enabled(on):
-            QMessageBox.warning(self, "GestureCam", "Impossible de modifier le démarrage automatique.")
+            QMessageBox.warning(self, "GCamtools", "Impossible de modifier le démarrage automatique.")
         self.ctx.set("ui.autostart", on)
 
     def _reset_all(self) -> None:
-        if QMessageBox.question(self, "GestureCam", "Réinitialiser tous les paramètres (gestes, animations, filtres…) ?") \
+        if QMessageBox.question(self, "GCamtools", "Réinitialiser tous les paramètres (gestes, animations, filtres…) ?") \
                 != QMessageBox.Yes:
             return
         self.ctx.settings.reset()

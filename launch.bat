@@ -2,7 +2,7 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist ".venv\Scripts\pythonw.exe" (
-    echo GestureCam n'est pas installe. Lancement de install.bat...
+    echo GCamtools n'est pas installe. Lancement de install.bat...
     call install.bat
 )
 rem  launch.bat --debug  : affiche la console et les journaux detailles

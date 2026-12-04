@@ -1,13 +1,13 @@
 @echo off
 chcp 65001 >nul
-title GestureCam - Pilote de camera virtuelle
+title GCamtools - Pilote de camera virtuelle
 cd /d "%~dp0"
 
 echo ============================================================
-echo   GESTURECAM - Installation d'un pilote de camera virtuelle
+echo   GCAMTOOLS - Installation d'un pilote de camera virtuelle
 echo ============================================================
 echo.
-echo GestureCam envoie son image finale (zoom, filtres, animations)
+echo GCamtools envoie son image finale (zoom, filtres, animations)
 echo vers un pilote de camera virtuelle Windows. Deux choix :
 echo.
 echo   1. OBS Virtual Camera  (recommande : Zoom, Teams, Discord,
@@ -36,7 +36,7 @@ echo Installation d'OBS Studio via winget...
 winget install --id OBSProject.OBSStudio -e --accept-source-agreements --accept-package-agreements
 :OBS_DONE
 echo.
-echo Si GestureCam indique "Aucun pilote de camera virtuelle" :
+echo Si GCamtools indique "Aucun pilote de camera virtuelle" :
 echo   ouvrez OBS une fois, cliquez "Demarrer la camera virtuelle",
 echo   puis "Arreter la camera virtuelle" et fermez OBS.
 echo Dans vos applications, choisissez la webcam "OBS Virtual Camera".
@@ -44,7 +44,7 @@ pause
 exit /b 0
 
 :UNITY
-set "DEST=%LOCALAPPDATA%\GestureCam\UnityCapture"
+set "DEST=%LOCALAPPDATA%\GCamtools\UnityCapture"
 echo Telechargement de Unity Capture (github.com/schellingb/UnityCapture)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $z=Join-Path $env:TEMP 'unitycapture.zip'; Invoke-WebRequest 'https://github.com/schellingb/UnityCapture/archive/refs/heads/master.zip' -OutFile $z; Expand-Archive $z -DestinationPath (Join-Path $env:TEMP 'unitycapture') -Force; New-Item -ItemType Directory -Force '%DEST%' | Out-Null; Copy-Item (Join-Path $env:TEMP 'unitycapture\UnityCapture-master\Install\*') '%DEST%' -Recurse -Force"
 if errorlevel 1 (
@@ -55,7 +55,7 @@ if errorlevel 1 (
 echo Enregistrement du pilote (une fenetre d'autorisation administrateur va s'ouvrir)...
 powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath '%DEST%\Install.bat' -WorkingDirectory '%DEST%' -Wait"
 echo.
-echo Dans GestureCam : Parametres ^> Sortie ^& camera virtuelle ^> Pilote = Unity Capture.
+echo Dans GCamtools : Parametres ^> Sortie ^& camera virtuelle ^> Pilote = Unity Capture.
 echo Dans vos applications, choisissez la webcam "Unity Video Capture".
 echo Desinstallation : %DEST%\Uninstall.bat (en administrateur).
 pause

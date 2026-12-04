@@ -1,6 +1,6 @@
-"""Test de bout en bout de la webcam virtuelle « GestureCam » (machine Windows, droits administrateur) :
-1. l'appareil « GestureCam » apparaît dans la liste DirectShow des webcams (comme pour Zoom, Teams…) ;
-2. une application tierce (ici OpenCV) l'ouvre et reçoit bien les images envoyées par GestureCam.
+"""Test de bout en bout de la webcam virtuelle « GCamtools » (machine Windows, droits administrateur) :
+1. l'appareil « GCamtools » apparaît dans la liste DirectShow des webcams (comme pour Zoom, Teams…) ;
+2. une application tierce (ici OpenCV) l'ouvre et reçoit bien les images envoyées par GCamtools.
 """
 import sys
 import threading
@@ -23,15 +23,15 @@ def main() -> int:
 
     names = FilterGraph().get_input_devices()
     print("Webcams DirectShow visibles :", names)
-    if "GestureCam" not in names:
-        print("[ÉCHEC] « GestureCam » absente de la liste des webcams")
+    if "GCamtools" not in names:
+        print("[ÉCHEC] « GCamtools » absente de la liste des webcams")
         return 1
-    idx = names.index("GestureCam")
+    idx = names.index("GCamtools")
 
     cam = nv.NativeCamera(640, 360, 30)
     frame = np.zeros((360, 640, 3), np.uint8)
     frame[:] = (200, 40, 220)  # BGR : magenta
-    cv2.putText(frame, "GestureCam", (150, 200), cv2.FONT_HERSHEY_DUPLEX, 2, (255, 255, 255), 3)
+    cv2.putText(frame, "GCamtools", (150, 200), cv2.FONT_HERSHEY_DUPLEX, 2, (255, 255, 255), 3)
     stop = threading.Event()
 
     def sender():
@@ -54,7 +54,7 @@ def main() -> int:
     th.join()
     cam.close()
     if not ok or got is None:
-        print("[ÉCHEC] impossible de lire une image depuis « GestureCam »")
+        print("[ÉCHEC] impossible de lire une image depuis « GCamtools »")
         return 1
     mean = got.reshape(-1, 3).mean(axis=0)
     print("Image reçue par l'application tierce :", got.shape, "moyenne BGR", mean.round(1))
@@ -62,7 +62,7 @@ def main() -> int:
     if not (mean[0] > 120 and mean[2] > 120 and mean[1] < 110):
         print("[ÉCHEC] l'image reçue ne correspond pas à l'image envoyée")
         return 1
-    print("[OK] La webcam GestureCam est reconnue et transmet les images de GestureCam")
+    print("[OK] La webcam GCamtools est reconnue et transmet les images de GCamtools")
     return 0
 
 

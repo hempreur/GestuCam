@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title Installation de GestureCam
+title Installation de GCamtools
 cd /d "%~dp0"
 
 echo ============================================================
-echo   GESTURECAM - Installation
+echo   GCAMTOOLS - Installation
 echo ============================================================
 echo.
 
@@ -47,12 +47,12 @@ python tools\download_model.py || echo [ATTENTION] Modele non telecharge : l'app
 
 echo.
 echo Creation du raccourci sur le Bureau...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\GestureCam.lnk'); $s.TargetPath='%CD%\.venv\Scripts\pythonw.exe'; $s.Arguments='main.py'; $s.WorkingDirectory='%CD%'; $s.IconLocation='%CD%\assets\icon.ico'; $s.Save()" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\GCamtools.lnk'); $s.TargetPath='%CD%\.venv\Scripts\pythonw.exe'; $s.Arguments='main.py'; $s.WorkingDirectory='%CD%'; $s.IconLocation='%CD%\assets\icon.ico'; $s.Save()" >nul 2>&1
 
 echo.
 echo ============================================================
 echo   Installation terminee !
-echo   - Lancez GestureCam avec launch.bat ou le raccourci du Bureau.
+echo   - Lancez GCamtools avec launch.bat ou le raccourci du Bureau.
 echo   - Camera virtuelle : installez OBS Studio (voir README.md)
 echo     ou lancez tools\install_virtualcam.bat
 echo ============================================================

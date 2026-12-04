@@ -43,6 +43,7 @@ class Hand:
     score: float = 1.0
     track_id: int = 0  # identifiant stable d'une image à l'autre
     ghost: bool = False  # main momentanément perdue, position conservée
+    world: np.ndarray | None = None  # (21, 3) coordonnées 3D en mètres (forme réelle de la main)
 
     @property
     def palm_size(self) -> float:
@@ -68,19 +69,42 @@ class ModelError(RuntimeError):
     pass
 
 
-def find_model() -> Path | None:
-    for p in (models_dir() / MODEL_NAME, assets_dir() / "models" / MODEL_NAME):
-        if p.exists() and p.stat().st_size > 1_000_000:
+SEG_MODEL_NAME = "selfie_segmenter_landscape.tflite"
+SEG_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/latest/"
+    "selfie_segmenter_landscape.tflite"
+)
+MODELS = {MODEL_NAME: (MODEL_URL, 1_000_000), SEG_MODEL_NAME: (SEG_MODEL_URL, 50_000)}
+
+
+def find_model(name: str = MODEL_NAME) -> Path | None:
+    min_size = MODELS.get(name, ("", 1))[1]
+    for p in (models_dir() / name, assets_dir() / "models" / name):
+        if p.exists() and p.stat().st_size > min_size:
             return p
     return None
 
 
-def download_model(progress: Callable[[float], None] | None = None) -> Path:
-    """Télécharge le modèle officiel MediaPipe (environ 7,5 Mo). Seul accès réseau de l'application."""
-    dest = models_dir() / MODEL_NAME
+def missing_models() -> list[str]:
+    return [n for n in MODELS if find_model(n) is None]
+
+
+def download_model(progress: Callable[[float], None] | None = None, name: str | None = None) -> Path:
+    """Télécharge les modèles officiels MediaPipe manquants (main ≈ 7,5 Mo, détourage ≈ 0,25 Mo).
+    Seul accès réseau de l'application ; aucune image n'est envoyée."""
+    names = [name] if name else (missing_models() or [MODEL_NAME])
+    last = None
+    for i, n in enumerate(names):
+        last = _download_one(n, (lambda f, i=i: progress((i + f) / len(names))) if progress else None)
+    return last  # type: ignore[return-value]
+
+
+def _download_one(name: str, progress: Callable[[float], None] | None) -> Path:
+    url = MODELS[name][0]
+    dest = models_dir() / name
     tmp = dest.with_suffix(".part")
-    log.info("Téléchargement du modèle de main depuis %s", MODEL_URL)
-    with urllib.request.urlopen(MODEL_URL, timeout=30) as r, open(tmp, "wb") as f:
+    log.info("Téléchargement du modèle %s depuis %s", name, url)
+    with urllib.request.urlopen(url, timeout=30) as r, open(tmp, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
         while True:
@@ -150,14 +174,16 @@ class HandTracker:
         self._last_ts_ms = ts_ms
         res = self._landmarker.detect_for_video(image, ts_ms)
         dets = []
-        for lms, handed in zip(res.hand_landmarks or [], res.handedness or []):
+        worlds = res.hand_world_landmarks or [None] * len(res.hand_landmarks or [])
+        for lms, handed, wl in zip(res.hand_landmarks or [], res.handedness or [], worlds):
             arr = np.array([[p.x, p.y, p.z] for p in lms], dtype=np.float32)
+            world = np.array([[p.x, p.y, p.z] for p in wl], dtype=np.float32) if wl else None
             label = handed[0].category_name if handed else "Right"
             score = float(handed[0].score) if handed else 0.5
             # MediaPipe suppose une image miroir ; sinon on inverse
             if not mirrored:
                 label = "Left" if label == "Right" else "Right"
-            dets.append((arr, label, score))
+            dets.append((arr, label, score, world))
         return self.tracks.update(dets, t, mirrored, self.smoothing)
 
 
@@ -197,7 +223,9 @@ class HandTracks:
             used_d.add(i)
             used_t.add(j)
             assign[i] = j
-        for i, (arr, label, score) in enumerate(dets):
+        for i, det in enumerate(dets):
+            arr, label, score = det[0], det[1], det[2]
+            world = det[3] if len(det) > 3 else None
             if i in assign:
                 tr = self.tracks[assign[i]]
             else:
@@ -205,7 +233,11 @@ class HandTracks:
                 self._next += 1
                 self.tracks.append(tr)
             tr["filter"].min_cutoff, tr["filter"].beta = mc, beta
-            tr["lm"] = tr["filter"](arr, t)
+            if world is not None:
+                both = tr["filter"](np.vstack([arr, world * 10.0]), t)  # lissage commun image + 3D
+                tr["lm"], tr["world"] = both[:21], both[21:] / 10.0
+            else:
+                tr["lm"], tr["world"] = tr["filter"](arr, t), None
             tr["center"] = centers[i]
             tr["last"] = t
             tr["score"] = score
@@ -219,7 +251,7 @@ class HandTracks:
             left = sum(s for lab, s in tr["votes"] if lab == "Left")
             tr["label"] = "Right" if right >= left else "Left"
             ghost = not tr.pop("seen", False)
-            hands.append(Hand(tr["lm"], tr["label"], tr.get("score", 0.5), tr["id"], ghost))
+            hands.append(Hand(tr["lm"], tr["label"], tr.get("score", 0.5), tr["id"], ghost, tr.get("world")))
         # deux mains du même côté : on tranche par la position horizontale
         if len(hands) == 2 and hands[0].handedness == hands[1].handedness:
             a, b = sorted(hands, key=lambda h: h.palm_center[0])

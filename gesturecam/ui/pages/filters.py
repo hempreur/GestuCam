@@ -87,7 +87,7 @@ class FiltersPage(QWidget):
         c, l = card()
         l.addWidget(label("Lumière, couleurs et qualité de la webcam : écran « Image ».", "Small", wrap=True))
         go = QPushButton(icon("camera", size=16), " Ouvrir les réglages d'image")
-        go.clicked.connect(lambda: self.window().go(3))
+        go.clicked.connect(lambda: self.window().open_effects_tab(2))
         l.addWidget(go)
         sl.addWidget(c)
 

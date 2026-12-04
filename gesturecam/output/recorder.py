@@ -26,10 +26,10 @@ def timestamp_name(prefix: str, ext: str) -> str:
 def save_photo(frame: np.ndarray, folder: str | Path, fmt: str = "jpg") -> Path:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / timestamp_name("GestureCam", fmt)
+    path = folder / timestamp_name("GCamtools", fmt)
     i = 1
     while path.exists():
-        path = folder / timestamp_name(f"GestureCam_{i}", fmt)
+        path = folder / timestamp_name(f"GCamtools_{i}", fmt)
         i += 1
     params = {"jpg": [cv2.IMWRITE_JPEG_QUALITY, 95], "webp": [cv2.IMWRITE_WEBP_QUALITY, 95], "png": []}[fmt]
     ok, buf = cv2.imencode("." + fmt, frame, params)
@@ -107,7 +107,7 @@ class Recorder:
         folder.mkdir(parents=True, exist_ok=True)
         width -= width % 2
         height -= height % 2
-        self.path = folder / timestamp_name("GestureCam", fmt)
+        self.path = folder / timestamp_name("GCamtools", fmt)
         self.size = (width, height)
         self.fps = fps
         self.error = ""

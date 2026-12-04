@@ -1,17 +1,17 @@
-; Installateur Windows de GestureCam (Inno Setup 6 : https://jrsoftware.org/isinfo.php)
-; Prérequis : build_exe.bat doit avoir produit dist\GestureCam
-#define AppName "GestureCam"
-#define AppVersion "1.2.2"
+; Installateur Windows de GCamtools (Inno Setup 6 : https://jrsoftware.org/isinfo.php)
+; Prérequis : build_exe.bat doit avoir produit dist\GCamtools
+#define AppName "GCamtools"
+#define AppVersion "2.0.0"
 
 [Setup]
 AppId={{6D3F2B9A-6E7C-4B8E-9C1A-3F5E7A9B1C2D}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=GestureCam
+AppPublisher=GCamtools
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 OutputDir=..\dist
-OutputBaseFilename=GestureCam-Setup-{#AppVersion}
+OutputBaseFilename=GCamtools-Setup-{#AppVersion}
 SetupIconFile=..\assets\icon.ico
 Compression=lzma2
 SolidCompression=yes
@@ -26,17 +26,23 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"; Flags: unchecked
 
 [Files]
-Source: "..\dist\GestureCam\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-; Webcam virtuelle native « GestureCam » (enregistrée dans Windows, désenregistrée à la désinstallation)
-Source: "..\assets\vcam\x64\GestureCamVirtualCam.dll"; DestDir: "{app}\vcam\x64"; Flags: ignoreversion regserver 64bit restartreplace uninsrestartdelete
-Source: "..\assets\vcam\x86\GestureCamVirtualCam.dll"; DestDir: "{app}\vcam\x86"; Flags: ignoreversion regserver 32bit restartreplace uninsrestartdelete
+Source: "..\dist\GCamtools\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+; Webcam virtuelle native « GCamtools » (enregistrée dans Windows, désenregistrée à la désinstallation)
+Source: "..\assets\vcam\x64\GCamtoolsVirtualCam.dll"; DestDir: "{app}\vcam\x64"; Flags: ignoreversion regserver 64bit restartreplace uninsrestartdelete
+Source: "..\assets\vcam\x86\GCamtoolsVirtualCam.dll"; DestDir: "{app}\vcam\x86"; Flags: ignoreversion regserver 32bit restartreplace uninsrestartdelete
 Source: "..\tools\install_virtualcam.bat"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; fichiers de l'ancienne version (GestureCam)
+Type: files; Name: "{app}\GestureCam.exe"
+Type: files; Name: "{group}\GestureCam.lnk"
+Type: files; Name: "{autodesktop}\GestureCam.lnk"
+
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\GestureCam.exe"
+Name: "{group}\{#AppName}"; Filename: "{app}\GCamtools.exe"
 Name: "{group}\Pilotes de caméra virtuelle alternatifs (OBS, Unity)"; Filename: "{app}\tools\install_virtualcam.bat"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\GestureCam.exe"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\GCamtools.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\GestureCam.exe"; Description: "Lancer GestureCam"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\GCamtools.exe"; Description: "Lancer GCamtools"; Flags: nowait postinstall skipifsilent

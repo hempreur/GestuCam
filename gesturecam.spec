@@ -27,9 +27,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="GestureCam",
+    name="GCamtools",
     console=False,
     icon="assets/icon.ico",
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="GestureCam")
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="GCamtools")

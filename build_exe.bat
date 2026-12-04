@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title Generation de GestureCam.exe
+title Generation de GCamtools.exe
 
 if not exist ".venv\Scripts\python.exe" (
     echo Lancez d'abord install.bat
@@ -21,8 +21,8 @@ pyinstaller gesturecam.spec --noconfirm --clean || (echo [ERREUR] PyInstaller & 
 
 echo.
 echo ============================================================
-echo  Executable : dist\GestureCam\GestureCam.exe
-echo  Copiez tout le dossier dist\GestureCam (ou creez un
+echo  Executable : dist\GCamtools\GCamtools.exe
+echo  Copiez tout le dossier dist\GCamtools (ou creez un
 echo  installateur avec installer\gesturecam.iss et Inno Setup).
 echo ============================================================
 pause

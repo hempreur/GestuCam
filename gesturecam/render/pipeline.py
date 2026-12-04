@@ -23,21 +23,22 @@ from ..core.config import Settings
 from ..filters.enhance import Enhancer
 from ..filters.filters import FILTER_IDS, FILTER_NAMES, ImageProcessor
 from ..gestures.calibration import Calibrator
-from ..gestures.catalog import ACTION_BY_ID, ADJUST_PARAMS, gesture_label
+from ..gestures.catalog import ACTION_BY_ID, gesture_label
 from ..gestures.engine import GestureEngine, GestureState, Trigger
 from ..gestures.learning import GestureRecorder
 from ..output.recorder import Recorder, save_photo
 from ..output.virtual_camera import VirtualCamera
 from ..tracking.hand_tracker import HandsResult, TrackerThread
+from ..tracking.segmenter import SegmenterThread, blur_background
 from .overlay import draw_hud, draw_landmarks
 from .viewport import Viewport
 
 log = logging.getLogger(__name__)
 
 PERF = {  # résolution d'analyse et qualité des animations selon le mode de performances
-    "quality": {"process_width": 960, "anim": "quality"},
-    "balanced": {"process_width": 640, "anim": "balanced"},
-    "eco": {"process_width": 480, "anim": "eco"},
+    "quality": {"process_width": 1120, "anim": "quality"},
+    "balanced": {"process_width": 800, "anim": "balanced"},
+    "eco": {"process_width": 512, "anim": "eco"},
 }
 
 
@@ -58,7 +59,7 @@ class Stats:
     recording: bool = False
     rec_time: float = 0.0
     vcam: bool = False
-    adjust: tuple | None = None
+    privacy: bool = False
     hand_labels: list = field(default_factory=list)
     fast: bool = False
     decode_parallel: bool = False
@@ -73,6 +74,7 @@ class Pipeline:
         self.on_event = on_event
         self.camera = CameraEngine(on_status=self._camera_status)
         self.tracker = TrackerThread(on_error=lambda e: self._event("tracker_error", e))
+        self.segmenter = SegmenterThread()
         self.gestures = GestureEngine()
         self.viewport = Viewport()
         self.processor = ImageProcessor()
@@ -86,8 +88,8 @@ class Pipeline:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._rev = -1
-        self.adjust_mode = False
-        self.adjust_index = 0
+        self.privacy = False  # caméra masquée (voile noir)
+        self._privacy_level = 0.0  # 0 = image visible, 1 = noir complet (fondu)
         self._message: tuple[str, float] | None = None
         self._photo_at: float | None = None
         self._photo_flash = 0.0
@@ -130,6 +132,7 @@ class Pipeline:
             self.recorder.stop()
         self.vcam.stop()
         self.tracker.stop()
+        self.segmenter.stop()
         self.camera.stop()
 
     def _start_camera(self) -> None:
@@ -313,8 +316,14 @@ class Pipeline:
             res = HandsResult()
         if res.seq != self._last_res_seq:
             self._last_res_seq = res.seq
-            state = self.gestures.update(res, now, self.adjust_mode)
+            state = self.gestures.update(res, now)
             self.last_state = state
+            if self.privacy and state.label == "OPEN_PALM" and state.held >= 0.25:
+                # ouvrir la main réactive la caméra (sans déclencher l'action « main ouverte »)
+                self.privacy = False
+                self.gestures.fired = True
+                state.triggers = []
+                self._event("privacy", False)
             for tr in state.triggers:
                 self._fire(tr)
             for c in state.continuous:
@@ -335,6 +344,15 @@ class Pipeline:
         before = out.copy() if self.compare and self.on_frame else None
         self.enhancer.fast = self._fast_mode(ow * oh)
         out = self.enhancer.process(out, s.section("enhance"), s.section("color"), img, dt, True)
+        if img.get("bg_blur"):
+            if not self.segmenter.running:
+                self.segmenter.start()
+            self.segmenter.submit(frame, now, mirror)
+            m = self.segmenter.mask()
+            if m is not None:
+                out = blur_background(out, m, crop, (w, h), float(img.get("bg_blur_strength", 60)))
+        elif self.segmenter.running:
+            self.segmenter.stop()
         out = self.processor.apply_filter(out, img.get("filter", "none"), float(img.get("filter_strength", 1.0)))
         out = self.processor.post(out, img)
         a_ms = (time.perf_counter() - t0) * 1000
@@ -398,6 +416,14 @@ class Pipeline:
         # --- animations
         out = self.animations.render(out, dt)
 
+        # --- voile noir (caméra masquée par le poing), avec fondu
+        target = 1.0 if self.privacy else 0.0
+        self._privacy_level += (target - self._privacy_level) * min(1.0, dt / 0.12)
+        if abs(self._privacy_level - target) < 0.01:
+            self._privacy_level = target
+        if self._privacy_level > 0.001:
+            out = self._veil(out, self._privacy_level)
+
         # --- photo différée (compte à rebours)
         if self._photo_at is not None and now >= self._photo_at:
             self._photo_at = None
@@ -434,6 +460,8 @@ class Pipeline:
                     p[:, 1] = (p[:, 1] * h - y0) / ch * ph
                     pts.append(p)
                 draw_landmarks(preview, pts, state.hand_labels)
+            if self._privacy_level > 0.5:
+                self._veil_hint(preview)
             if show_hud and not include_hud:
                 draw_hud(preview, info)
             elif info.get("big"):
@@ -460,7 +488,7 @@ class Pipeline:
             st.recording = self.recorder.recording
             st.rec_time = self.recorder.elapsed
             st.vcam = self.vcam.running
-            st.adjust = info.get("adjust")
+            st.privacy = self.privacy
             st.fast = self.enhancer.fast
             st.decode_parallel = self.camera.parallel_decode
             self.on_frame(preview, st)
@@ -486,9 +514,6 @@ class Pipeline:
             "rec_time": self.recorder.elapsed,
             "photo_flash": self._photo_flash,
         }
-        if self.adjust_mode:
-            key, name = ADJUST_PARAMS[self.adjust_index]
-            info["adjust"] = (name, *self._adjust_value(key))
         if self._message and now < self._message[1]:
             info["message"] = self._message[0]
         if self._photo_at is not None:
@@ -536,6 +561,8 @@ class Pipeline:
 
     # ================================================================ actions
     def _fire(self, tr: Trigger, test: bool = False) -> None:
+        if self.privacy and not test:
+            return  # caméra masquée : seule la main ouverte (gérée à part) a un effet
         ow, oh = int(self.settings.get("output.width", 1280)), int(self.settings.get("output.height", 720))
         src = self.last_source
         if src is not None and not test:
@@ -600,28 +627,20 @@ class Pipeline:
             self._event("settings_changed", "animations")
         elif action == "clear_animations":
             self.animations.clear()
-        elif action == "toggle_adjust_mode":
-            self.adjust_mode = not self.adjust_mode
-            self.message("Mode réglage" if self.adjust_mode else "Mode réglage terminé")
-        elif action == "cycle_adjust_param":
-            if not self.adjust_mode:
-                self.adjust_mode = True
-            else:
-                self.adjust_index = (self.adjust_index + 1) % len(ADJUST_PARAMS)
-        elif action == "toggle_hud":
-            s.set("gestures.show_hud", not s.get("gestures.show_hud", True))
-            self._event("settings_changed", "gestures")
+        elif action == "camera_off":
+            if not self.privacy:
+                self.privacy = True
+                self._event("privacy", True)
+        elif action == "toggle_bg_blur":
+            on = not s.get("image.bg_blur", False)
+            s.set("image.bg_blur", on)
+            self.message("Flou d'arrière-plan activé" if on else "Flou d'arrière-plan désactivé")
+            self._event("settings_changed", "image")
         elif action == "toggle_mirror":
             s.set("camera.mirror", not s.get("camera.mirror", True))
             self._event("settings_changed", "camera")
         elif action == "toggle_virtual_camera":
             self.set_virtual_camera(not self.vcam.running)
-        elif action == "toggle_vignette":
-            s.set("image.vignette", 0.0 if s.get("image.vignette", 0) > 0 else 55.0)
-            self._event("settings_changed", "image")
-        elif action == "toggle_bloom":
-            s.set("image.bloom", 0.0 if s.get("image.bloom", 0) > 0 else 45.0)
-            self._event("settings_changed", "image")
 
     def _save_photo(self, frame: np.ndarray) -> None:
         c = self.settings.section("capture")
@@ -635,53 +654,41 @@ class Pipeline:
             self.message("Échec de la photo")
             self._event("error", f"Photo impossible : {e}")
 
-    # ---------------------------------------------------------------- réglages continus
-    def _adjust_value(self, key: str) -> tuple[float, tuple[float, float]]:
-        caps = self.camera.status.caps
-        if key == "focus":
-            return float(self.settings.get("hardware.focus", 0.5)), (0.0, 1.0)
-        if key == "exposure" and caps.exposure:
-            return float(self.settings.get("hardware.exposure", 0.5)), (0.0, 1.0)
-        return float(self.settings.get(f"image.{key}", 0.0)), (-100.0, 100.0)
-
+    # ---------------------------------------------------------------- gestes continus
     def _continuous(self, action: str, data: dict, dt: float) -> None:
-        s = self.settings
-        zs = float(s.get("viewport.zoom_speed", 1.0))
-        ps = float(s.get("viewport.pan_speed", 1.0))
+        zs = float(self.settings.get("viewport.zoom_speed", 1.0))
         if action == "zoom_in":
             self.viewport.zoom_by(math.exp(0.9 * zs * dt))
         elif action == "zoom_out":
             self.viewport.zoom_by(math.exp(-0.9 * zs * dt))
-        elif action == "grab_pan":
-            self.viewport.pan_by(-data["dx"] * ps, -data["dy"] * ps)
-        elif action == "follow_pan":
-            self.viewport.pan_by(data["vx"] * 2.5 * ps * dt, data["vy"] * 2.5 * ps * dt)
-        elif action == "two_hand_zoom":
-            self.viewport.zoom_by(float(data["ratio"]) ** (1.4 * zs))
-        elif action == "adjust_value":
-            key, name = ADJUST_PARAMS[self.adjust_index]
-            caps = self.camera.status.caps
-            val, (lo, hi) = self._adjust_value(key)
-            dy = float(data["dy"])
-            if key == "focus":
-                if not caps.focus:
-                    self.message("Mise au point non prise en charge par cette caméra", 1.0)
-                    return
-                val = float(np.clip(val + dy * 2.5, 0, 1))
-                s.set("hardware.autofocus", False)
-                s.set("hardware.focus", val)
-                self._push_hw("focus", val)
-            elif key == "exposure" and caps.exposure:
-                val = float(np.clip(val + dy * 2.5, 0, 1))
-                s.set("hardware.auto_exposure", False)
-                s.set("hardware.exposure", val)
-                self._push_hw("exposure", val)
-            else:
-                s.set(f"image.{key}", float(np.clip(val + dy * 250, lo, hi)))
-            self._event("settings_changed", "adjust")
 
-    def _push_hw(self, name: str, value: float) -> None:
-        now = time.perf_counter()
-        if now - self._last_hw_push > 0.08:
-            self._last_hw_push = now
-            self.camera.set_property(name, value)
+    def set_privacy(self, on: bool) -> None:
+        self.privacy = bool(on)
+        self._event("privacy", self.privacy)
+
+    @staticmethod
+    def _veil(img: np.ndarray, level: float) -> np.ndarray:
+        """Voile noir : image assombrie jusqu'au noir, avec un petit pictogramme « caméra masquée »."""
+        out = cv2.convertScaleAbs(img, alpha=max(0.0, 1.0 - level))
+        if level > 0.6:
+            h, w = out.shape[:2]
+            s = h / 720
+            c = (w // 2, h // 2)
+            col = tuple(int(70 * min(1.0, (level - 0.6) / 0.4)) for _ in range(3))
+            cv2.rectangle(out, (c[0] - int(44 * s), c[1] - int(26 * s)), (c[0] + int(26 * s), c[1] + int(26 * s)), col,
+                          max(2, int(4 * s)), cv2.LINE_AA)
+            pts = np.array([[c[0] + int(30 * s), c[1] - int(10 * s)], [c[0] + int(54 * s), c[1] - int(24 * s)],
+                            [c[0] + int(54 * s), c[1] + int(24 * s)], [c[0] + int(30 * s), c[1] + int(10 * s)]], np.int32)
+            cv2.polylines(out, [pts], True, col, max(2, int(4 * s)), cv2.LINE_AA)
+            cv2.line(out, (c[0] - int(60 * s), c[1] - int(44 * s)), (c[0] + int(64 * s), c[1] + int(44 * s)), col,
+                     max(2, int(5 * s)), cv2.LINE_AA)
+        return out
+
+    @staticmethod
+    def _veil_hint(preview: np.ndarray) -> None:
+        h, w = preview.shape[:2]
+        s = h / 720
+        text = "Camera masquee - ouvrez la main pour la reactiver"
+        (tw, _th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_DUPLEX, 0.7 * s, 1)
+        cv2.putText(preview, text, ((w - tw) // 2, h // 2 + int(90 * s)), cv2.FONT_HERSHEY_DUPLEX, 0.7 * s,
+                    (170, 170, 190), 1, cv2.LINE_AA)

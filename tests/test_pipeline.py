@@ -170,7 +170,7 @@ def test_filter_swipe_and_effect_toggle(pipeline):
 
 
 def test_zoom_in_out_with_realistic_gestures(pipeline):
-    from tests.synthetic_hands import fist, make_hand
+    from tests.synthetic_hands import make_hand
     from tests.test_gestures import REAL_PINCHES
 
     p = pipeline
@@ -180,17 +180,34 @@ def test_zoom_in_out_with_realistic_gestures(pipeline):
     p.tracker.hands = [make_hand((True, False, False, False), "side")]  # pouce-index écartés (L)
     assert _wait(lambda: p.viewport.target_zoom < z - 0.3), "pouce-index écartés doit dézoomer"
     p.tracker.hands = []
-    time.sleep(0.4)
-    p.reset_zoom()
-    assert _wait(lambda: p.viewport.target_zoom == 1.0)
-    # zoom à deux mains : deux poings qui s'écartent
-    for i in range(40):
-        d = 0.12 + i * 0.006
-        a, b = fist(center=(0.5 - d, 0.6)), fist(center=(0.5 + d, 0.6), handedness="Left")
-        a.track_id, b.track_id = 11, 12
-        p.tracker.hands = [a, b]
-        time.sleep(1 / 30)
-    assert p.viewport.target_zoom > 1.2, "écarter deux poings doit zoomer"
-    p.tracker.hands = []
     p.set_zoom(2.5)
     assert _wait(lambda: abs(p.viewport.target_zoom - 2.5) < 1e-6), "le curseur de zoom de l'interface doit fonctionner"
+
+
+def test_fist_veils_camera_and_open_hand_restores(pipeline):
+    from tests.synthetic_hands import fist, open_palm
+
+    p = pipeline
+    p.trigger_animation("fireworks", (0.5, 0.5), {"force": True})
+    assert _wait(lambda: len(FakeCam.frames) > 5 and _colorful(FakeCam.frames[-1]) > 0.0005)
+    p.tracker.hands = [fist()]
+    assert _wait(lambda: p.privacy), "le poing doit masquer la caméra"
+    assert _wait(lambda: FakeCam.frames[-1].mean() < 3), "la sortie doit être noire (animations comprises)"
+    p.tracker.hands = [make_three()]
+    time.sleep(1.0)
+    assert p.privacy and p.settings.get("image.filter") == "none", "les autres gestes sont ignorés sous le voile"
+    p.tracker.hands = [open_palm()]
+    assert _wait(lambda: not p.privacy), "ouvrir la main doit réactiver la caméra"
+    assert p.viewport.target_zoom == 1.0
+
+
+def make_three():
+    from tests.synthetic_hands import make_hand
+
+    return make_hand((True, True, True, False), "folded")
+
+
+def test_three_fingers_next_filter(pipeline):
+    p = pipeline
+    p.tracker.hands = [make_three()]
+    assert _wait(lambda: p.settings.get("image.filter") != "none")

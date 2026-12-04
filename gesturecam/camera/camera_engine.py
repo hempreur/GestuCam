@@ -66,7 +66,7 @@ class TestPatternSource:
         g = (0.5 + 0.5 * np.sin(self._yy * 5 - t * 0.7)) * 90 + 30
         r = (0.5 + 0.5 * np.sin((self._xx + self._yy) * 4 + t * 1.3)) * 140 + 50
         img = np.dstack([b, g, r]).astype(np.uint8)
-        cv2.putText(img, "GESTURECAM - mode demo", (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(img, "GCAMTOOLS - mode demo", (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2, cv2.LINE_AA)
         cv2.circle(img, (int(self.w / 2 + math.cos(t) * self.w / 4), int(self.h / 2 + math.sin(t) * self.h / 5)), 40, (255, 255, 255), -1, cv2.LINE_AA)
         return True, img
 

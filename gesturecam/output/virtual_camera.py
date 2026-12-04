@@ -15,8 +15,8 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 BACKENDS = {
-    "auto": "Automatique (GestureCam si installée)",
-    "gesturecam": "Webcam GestureCam (native)",
+    "auto": "Automatique (GCamtools si installée)",
+    "gesturecam": "Webcam GCamtools (native)",
     "obs": "OBS Virtual Camera",
     "unitycapture": "Unity Capture",
 }
@@ -99,7 +99,7 @@ class VirtualCamera:
             cam = self._open(width, height, fps, backend)
         except Exception as e:
             self.error = (
-                "Aucune webcam virtuelle disponible. Installez la webcam GestureCam (Paramètres → "
+                "Aucune webcam virtuelle disponible. Installez la webcam GCamtools (Paramètres → "
                 f"Caméra virtuelle → Installer) ou OBS Studio. Détail : {e}"
             )
             log.error(self.error)

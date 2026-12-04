@@ -10,7 +10,7 @@ from tests.synthetic_hands import ASPECT, fist, make_hand, open_palm, pinch, res
 CASES = [
     ((True, True, True, True), "side", False, "OPEN_PALM"),
     ((False, False, False, False), "folded", False, "FIST"),
-    ((True, False, False, False), "folded", False, "POINT"),
+    ((True, False, False, False), "folded", False, None),  # index seul : plus de geste
     ((True, True, False, False), "folded", False, "V"),
     ((True, True, True, False), "folded", False, "THREE"),
     ((True, True, True, True), "folded", False, "FOUR"),
@@ -20,7 +20,7 @@ CASES = [
     ((False, True, True, True), "folded", True, "OK"),
     ((True, False, False, False), "side", False, "SPREAD"),
     ((True, False, False, True), "folded", False, "ROCK"),
-    ((False, False, False, True), "side", False, "CALL"),
+    ((False, False, False, True), "side", False, None),  # shaka : retiré
 ]
 
 
@@ -42,7 +42,7 @@ def test_heart_two_hands():
 
 
 def test_two_hand_combos():
-    for maker, expected in ((thumbs_up, "TWO_THUMBS_UP"), (v_sign, "TWO_V"), (fist, "TWO_FISTS")):
+    for maker, expected in ((thumbs_up, "TWO_THUMBS_UP"), (v_sign, "TWO_V"), (fist, None)):
         a, b = maker(center=(0.3, 0.6)), maker(center=(0.7, 0.6), handedness="Left")
         fa, fb = extract(a, ASPECT), extract(b, ASPECT)
         ga, gb = classify_hand(fa, 0.3), classify_hand(fb, 0.3)
@@ -89,55 +89,8 @@ def test_no_accidental_trigger_on_flicker():
     assert not [f for f in fired if f.gesture == "V"]
 
 
-def test_continuous_zoom_and_two_hand_zoom():
-    e = _engine()
-    t, actions = 0.0, set()
-    for i in range(30):
-        st = e.update(result(pinch(), seq=i + 1), now=t)
-        actions |= {c.action for c in st.continuous}
-        t += 1 / 30
-    assert "zoom_in" in actions
-    e = _engine()
-    ratios = []
-    for i in range(40):
-        d = 0.15 + i * 0.005
-        a = fist(center=(0.5 - d, 0.6))
-        b = fist(center=(0.5 + d, 0.6), handedness="Left")
-        st = e.update(result(a, b, seq=i + 1), now=t)
-        ratios += [c.data["ratio"] for c in st.continuous if c.action == "two_hand_zoom"]
-        t += 1 / 30
-    assert ratios and all(r > 1.0 for r in ratios)
 
 
-def test_adjust_mode_reroutes_pinch():
-    e = _engine()
-    t, acts = 0.0, set()
-    for i in range(30):
-        st = e.update(result(pinch(center=(0.5, 0.6 - i * 0.004)), seq=i + 1), now=t, adjust_mode=True)
-        acts |= {c.action for c in st.continuous}
-        t += 1 / 30
-    assert "adjust_value" in acts and "zoom_in" not in acts
-
-
-def test_swipe():
-    e = _engine()
-    t, fired = 0.0, []
-    for i in range(12):
-        x = 0.25 + i * 0.05
-        fired += e.update(result(open_palm(center=(x, 0.6)), seq=i + 1), now=t).triggers
-        t += 1 / 30
-    assert any(f.gesture == "SWIPE_RIGHT" and f.action == "next_filter" for f in fired)
-
-
-def test_left_handed_primary():
-    e = GestureEngine()
-    e.configure(default_config()["gestures"], "left")
-    t = 0.0
-    for i in range(20):
-        st = e.update(result(v_sign(handedness="Right", center=(0.2, 0.6)),
-                             fist(handedness="Left", center=(0.8, 0.6)), seq=i + 1), now=t)
-        t += 1 / 30
-    assert st.label == "FIST"  # la main gauche est prioritaire en mode gaucher
 
 
 def test_custom_gesture_learning_and_matching():
@@ -174,14 +127,6 @@ def test_custom_gesture_learning_and_matching():
     assert st.label == "FIST"
 
 
-def test_finger_heart_vs_pinch():
-    # pouce croisé sur le milieu de l'index, bouts séparés
-    fh = make_hand((False, False, False, False), "folded",
-                   overrides={6: (-0.38, -1.3), 7: (-0.45, -1.55), 8: (-0.42, -1.8),
-                              2: (-0.45, -0.6), 3: (-0.5, -1.05), 4: (-0.5, -1.45)})
-    assert classify_hand(extract(fh, ASPECT), 0.3) == "FINGER_HEART"
-    assert classify_hand(extract(pinch(), ASPECT), 0.3) == "PINCH"
-
 
 def test_two_hand_new_reactions():
     from tests.synthetic_hands import make_hand as mk
@@ -191,17 +136,6 @@ def test_two_hand_new_reactions():
         fa, fb = extract(a, ASPECT), extract(b, ASPECT)
         assert classify_two_hands(fa, fb, classify_hand(fa, 0.3), classify_hand(fb, 0.3), 0.45) == expected
 
-
-def test_wave_triggers_once_and_does_not_reset_zoom():
-    e = _engine()
-    t, fired = 0.0, []
-    for i in range(60):  # 2 s d'oscillation rapide de la main ouverte
-        x = 0.5 + 0.08 * np.sin(i / 30 * 2 * np.pi * 2.0)
-        fired += e.update(result(open_palm(center=(x, 0.55)), seq=i + 1), now=t).triggers
-        t += 1 / 30
-    gestures = [f.gesture for f in fired]
-    assert gestures.count("WAVE") == 1 and fired[0].animation == "lovarose"
-    assert "OPEN_PALM" not in gestures and "SWIPE_LEFT" not in gestures and "SWIPE_RIGHT" not in gestures
 
 
 def test_two_hand_gesture_survives_brief_loss():
@@ -246,38 +180,6 @@ def test_hand_tracks_stable_ids_and_sides():
     assert len(hands) == 2 and sum(h.ghost for h in hands) == 1
 
 
-def test_wave_detected_despite_blur_flicker_and_dropouts():
-    """Main agitée floue : formes de doigts erronées, main perdue certaines images."""
-    rng = np.random.default_rng(3)
-    shapes = [open_palm, fist, v_sign, lambda **k: make_hand((True, True, True, False), "folded", **k)]
-    e = _engine()
-    t, fired, shown = 0.0, [], []
-    for i in range(75):  # 2,5 s, ~2,5 allers-retours par seconde, 25 i/s
-        x = 0.5 + 0.09 * np.sin(i / 25 * 2 * np.pi * 2.5)
-        if i % 6 == 5:
-            hands = ()  # perte de suivi (flou de mouvement)
-        else:
-            h = shapes[int(rng.integers(0, len(shapes)))](center=(x, 0.55))
-            h.track_id = 7
-            hands = (h,)
-        st = e.update(result(*hands, seq=i + 1), now=t)
-        fired += st.triggers
-        shown.append(st.label)
-        t += 1 / 25
-    assert [f.gesture for f in fired] == ["WAVE"]
-    assert "WAVE" in shown  # l'indicateur affiche « Agiter la main » pendant le mouvement
-
-
-def test_moving_fist_is_not_a_wave():
-    e = _engine()
-    t, fired = 0.0, []
-    for i in range(60):
-        x = 0.5 + 0.1 * np.sin(i / 25 * 2 * np.pi * 2.0)
-        h = fist(center=(x, 0.55))
-        h.track_id = 3
-        fired += e.update(result(h, seq=i + 1), now=t).triggers
-        t += 1 / 25
-    assert not [f for f in fired if f.gesture == "WAVE"]
 
 
 REAL_PINCHES = {
@@ -287,24 +189,81 @@ REAL_PINCHES = {
 }
 
 
+
+
 @pytest.mark.parametrize("name", list(REAL_PINCHES))
-def test_real_pinch_shapes_are_pinch_not_finger_heart(name):
-    """Régression v1.2.0 : un pincement pulpe contre pulpe était pris pour un mini-cœur (zoom cassé)."""
+def test_real_pinch_shapes_are_pinch(name):
     for others in ((False, False, False), (True, False, False), (False, True, True)):
         h = make_hand((False, *others), "folded", overrides=REAL_PINCHES[name])
-        assert classify_hand(extract(h, ASPECT), 0.3) == "PINCH"
+        expected = "OK" if others == (True, True, True) else "PINCH"
+        assert classify_hand(extract(h, ASPECT), 0.3) == expected
 
 
-def test_pinch_zoom_not_interrupted_by_hand_drift():
-    """Un pincement qui dérive un peu de gauche à droite doit continuer à zoomer."""
+def test_continuous_zoom():
     e = _engine()
-    t, zoom_frames = 0.0, 0
-    for i in range(60):
-        x = 0.5 + 0.05 * np.sin(i / 25 * 2 * np.pi * 1.5)
-        h = make_hand((False,) * 4, "folded", overrides=REAL_PINCHES["pulpe sur pulpe"], center=(x, 0.55))
-        h.track_id = 2
+    t, actions = 0.0, set()
+    for i in range(30):
+        h = make_hand((False,) * 4, "folded", overrides=REAL_PINCHES["pulpe sur pulpe"])
+        h.track_id = 1
         st = e.update(result(h, seq=i + 1), now=t)
-        zoom_frames += any(c.action == "zoom_in" for c in st.continuous)
-        assert not [f for f in st.triggers if f.gesture == "WAVE"]
-        t += 1 / 25
-    assert zoom_frames > 45
+        actions |= {c.action for c in st.continuous}
+        t += 1 / 30
+    assert "zoom_in" in actions
+    e = _engine()
+    acts = set()
+    for i in range(30):
+        st = e.update(result(make_hand((True, False, False, False), "side"), seq=i + 1), now=t)
+        acts |= {c.action for c in st.continuous}
+        t += 1 / 30
+    assert "zoom_out" in acts
+
+
+def test_new_gesture_mapping():
+    e = _engine()
+    b = e.cfg["bindings"]
+    assert b["FIST"]["action"] == "camera_off"
+    assert b["THREE"]["action"] == "next_filter"
+    assert b["ROCK"]["action"] == "none" and b["ROCK"]["animation"] == "lightning"
+    assert b["OK"]["animation"] == "ok_sign"
+    from gesturecam.gestures.catalog import GESTURE_BY_ID, REMOVED_GESTURES
+    assert not (set(b) & REMOVED_GESTURES) and not (set(GESTURE_BY_ID) & REMOVED_GESTURES)
+
+
+def test_fist_triggers_camera_off_once():
+    e = _engine()
+    t, fired = 0.0, []
+    for i in range(45):
+        h = fist()
+        h.track_id = 4
+        fired += e.update(result(h, seq=i + 1), now=t).triggers
+        t += 1 / 30
+    assert [f.action for f in fired] == ["camera_off"]
+
+
+def test_moving_hand_does_not_trigger():
+    e = _engine()
+    t, fired = 0.0, []
+    for i in range(60):
+        h = make_hand((True, True, True, False), "folded", center=(0.2 + i * 0.01, 0.55))  # trois doigts en mouvement
+        h.track_id = 5
+        fired += e.update(result(h, seq=i + 1), now=t).triggers
+        t += 1 / 30
+    assert not fired
+
+
+def test_world_landmarks_refine_fingers():
+    """Doigt pointé vers la caméra : court en 2D mais droit en 3D -> compté tendu."""
+    h = make_hand((True, True, True, False), "folded")
+    world = np.zeros((21, 3), np.float32)
+    for k, (mcp, pip, dip, tip) in enumerate([(5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20)]):
+        x = -0.03 + 0.02 * k
+        if k == 3:  # auriculaire replié en 3D
+            world[[mcp, pip, dip, tip]] = [(x, -0.05, 0), (x, -0.07, -0.01), (x, -0.06, -0.03), (x, -0.045, -0.03)]
+        else:  # droit, pointé vers la caméra (axe z)
+            world[[mcp, pip, dip, tip]] = [(x, -0.05, 0), (x, -0.06, -0.03), (x, -0.065, -0.05), (x, -0.07, -0.07)]
+    world[1:5] = [(-0.04, -0.01, 0), (-0.06, -0.03, -0.01), (-0.05, -0.05, -0.01), (-0.04, -0.055, -0.01)]
+    # en 2D, l'index paraît replié (bout ramené vers la paume)
+    h.landmarks[8, :2] = h.landmarks[6, :2] + (h.landmarks[6, :2] - h.landmarks[5, :2]) * 0.1
+    assert classify_hand(extract(h, ASPECT), 0.3) != "THREE"
+    h.world = world
+    assert classify_hand(extract(h, ASPECT), 0.3) == "THREE"

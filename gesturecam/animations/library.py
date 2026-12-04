@@ -59,6 +59,8 @@ BUILTIN: list[AnimationDef] = [
                  _cls(fx.ThumbsUpEffect), 2.4, tuple(fx.ThumbsUpEffect.default_colors)),
     AnimationDef("thumbs_down", "Je n'aime pas", "FUN", "Bulle « pouce baissé ».",
                  _cls(fx.ThumbsDownEffect), 2.4, tuple(fx.ThumbsDownEffect.default_colors)),
+    AnimationDef("ok_sign", "OK", "FUN", "Bulle « OK » qui jaillit près de la main.",
+                 _cls(fx.OkSignEffect), 2.4, tuple(fx.OkSignEffect.default_colors)),
     AnimationDef("balloons", "Ballons", "FUN", "Ballons colorés qui s'élèvent avec leurs ficelles.",
                  _cls(fx.BalloonsEffect), 5.0, tuple(fx.BalloonsEffect.default_colors)),
     AnimationDef("bubbles", "Bulles", "FUN", "Bulles irisées qui montent et éclatent.",

@@ -134,6 +134,12 @@ def bubble_sprite(emoji: str, size: int, color: str = "#2f8cff") -> tuple[np.nda
     c = (size // 2, size // 2)
     cv2.circle(a, c, int(size * 0.46), 255, -1, cv2.LINE_AA)
     rgb[:] = hex_to_bgr(color)
+    if emoji == "👌":  # repli : cercle + trois traits
+        cv2.circle(rgb, (int(size * 0.42), int(size * 0.58)), int(size * 0.12), (90, 200, 255), max(2, size // 25), cv2.LINE_AA)
+        for k in range(3):
+            x = int(size * (0.52 + 0.08 * k))
+            cv2.line(rgb, (x, int(size * 0.5)), (x + int(size * 0.04), int(size * 0.25)), (90, 200, 255), max(2, size // 25), cv2.LINE_AA)
+        return rgb, a.astype(np.float32) / 255.0
     down = emoji == "👎"
     s = size / 100
     pts = np.array([[38, 48], [52, 22], [60, 24], [58, 44], [74, 44], [74, 74], [38, 74]], np.float32) * s

@@ -1,4 +1,9 @@
-"""Classification géométrique des gestes statiques (une et deux mains)."""
+"""Classification géométrique des gestes statiques (une et deux mains).
+
+Les états des doigts sont estimés en 2D (image) puis confirmés en 3D quand MediaPipe fournit les
+coordonnées « monde » (en mètres) : un doigt pointé vers la caméra paraît court en 2D mais reste
+droit en 3D, et un doigt plié vu de côté peut paraître long en 2D mais est coudé en 3D.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,15 +11,15 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..tracking.hand_tracker import (
-    INDEX_DIP, INDEX_MCP, INDEX_PIP, INDEX_TIP, MIDDLE_MCP, MIDDLE_PIP, MIDDLE_TIP, PINKY_MCP, PINKY_PIP,
+    INDEX_MCP, INDEX_PIP, INDEX_TIP, MIDDLE_MCP, MIDDLE_PIP, MIDDLE_TIP, PINKY_MCP, PINKY_PIP,
     PINKY_TIP, RING_MCP, RING_PIP, RING_TIP, THUMB_IP, THUMB_MCP, THUMB_TIP, WRIST, Hand,
 )
 
-FINGERS = [  # (mcp, pip, tip)
-    (INDEX_MCP, INDEX_PIP, INDEX_TIP),
-    (MIDDLE_MCP, MIDDLE_PIP, MIDDLE_TIP),
-    (RING_MCP, RING_PIP, RING_TIP),
-    (PINKY_MCP, PINKY_PIP, PINKY_TIP),
+FINGERS = [  # (mcp, pip, dip, tip)
+    (INDEX_MCP, INDEX_PIP, 7, INDEX_TIP),
+    (MIDDLE_MCP, MIDDLE_PIP, 11, MIDDLE_TIP),
+    (RING_MCP, RING_PIP, 15, RING_TIP),
+    (PINKY_MCP, PINKY_PIP, 19, PINKY_TIP),
 ]
 
 
@@ -35,30 +40,50 @@ def hand_points(hand: Hand, aspect: float) -> np.ndarray:
     return p
 
 
+def _bend_deg(w: np.ndarray, a: int, b: int, c: int, d: int) -> float:
+    """Somme des angles de flexion aux articulations b et c (0° = doigt parfaitement droit)."""
+    v1, v2, v3 = w[b] - w[a], w[c] - w[b], w[d] - w[c]
+
+    def ang(u, v):
+        cu = float(np.dot(u, v) / (np.linalg.norm(u) * np.linalg.norm(v) + 1e-9))
+        return float(np.degrees(np.arccos(np.clip(cu, -1, 1))))
+
+    return ang(v1, v2) + ang(v2, v3)
+
+
 def extract(hand: Hand, aspect: float) -> HandFeatures:
     p = hand_points(hand, aspect)
     wrist = p[WRIST]
     palm = float(np.linalg.norm(p[MIDDLE_MCP] - wrist)) + 1e-6
+    world = getattr(hand, "world", None)
     fingers = []
-    for mcp, pip, tip in FINGERS:
+    for mcp, pip, dip, tip in FINGERS:
         d_tip = np.linalg.norm(p[tip] - wrist)
         d_pip = np.linalg.norm(p[pip] - wrist)
-        # doigt tendu : bout nettement plus loin du poignet que l'articulation médiane,
-        # et segment mcp->tip suffisamment long
         straight = np.linalg.norm(p[tip] - p[mcp]) / palm
-        fingers.append(bool(d_tip > d_pip * 1.12 and straight > 0.55))
+        ext = bool(d_tip > d_pip * 1.12 and straight > 0.55)
+        if world is not None:
+            bend = _bend_deg(world, mcp, pip, dip, tip)
+            if ext and bend > 110:  # paraît long en 2D mais nettement plié en 3D
+                ext = False
+            elif not ext and bend < 30:  # droit en 3D (pointé vers la caméra)
+                w = world
+                ext = bool(np.linalg.norm(w[tip] - w[WRIST]) > np.linalg.norm(w[pip] - w[WRIST]) * 1.15)
+        fingers.append(ext)
     # pouce tendu : bout éloigné de la base de l'index et de l'auriculaire
     d_t_index = np.linalg.norm(p[THUMB_TIP] - p[INDEX_MCP]) / palm
     d_t_pinky = np.linalg.norm(p[THUMB_TIP] - p[PINKY_MCP])
     d_ip_pinky = np.linalg.norm(p[THUMB_IP] - p[PINKY_MCP])
     thumb = bool(d_t_index > 0.55 and d_t_pinky > d_ip_pinky * 1.02)
+    if world is not None and thumb and _bend_deg(world, 1, THUMB_MCP, THUMB_IP, THUMB_TIP) > 95:
+        thumb = False  # pouce replié sous la paume
     pinch_ratio = float(np.linalg.norm(p[THUMB_TIP] - p[INDEX_TIP]) / palm)
     thumb_dir = float((p[THUMB_MCP, 1] - p[THUMB_TIP, 1]) / palm)
     return HandFeatures(p, palm, fingers, thumb, pinch_ratio, thumb_dir, hand.palm_center)
 
 
 def classify_hand(f: HandFeatures, pinch_threshold: float) -> str | None:
-    """Renvoie l'identifiant du geste statique d'une main, ou None."""
+    """Renvoie l'identifiant du geste statique d'une main, ou None (forme non utilisée)."""
     idx, mid, ring, pinky = f.fingers
     n = sum(f.fingers)
     index_reach = np.linalg.norm(f.pts[INDEX_TIP] - f.pts[WRIST]) / f.palm
@@ -68,16 +93,6 @@ def classify_hand(f: HandFeatures, pinch_threshold: float) -> str | None:
         if mid and ring and pinky:
             return "OK"
         return "PINCH"
-
-    # mini-cœur (« finger heart ») : pouce croisé sur le MILIEU de l'index, bouts nettement séparés
-    # (sinon c'est un pincement, testé avant), autres doigts repliés, bout de l'index au-delà du pouce.
-    d_mid = min(np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_DIP]),
-                np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_PIP])) / f.palm
-    index_beyond = np.linalg.norm(f.pts[INDEX_TIP] - f.pts[WRIST]) > np.linalg.norm(f.pts[THUMB_TIP] - f.pts[WRIST]) * 1.08
-    if (not mid and not ring and not pinky and f.pinch_ratio >= max(pinch_threshold, 0.32)
-            and d_mid < 0.3 and d_mid < f.pinch_ratio * 0.6 and f.pinch_ratio < 0.9 and index_beyond
-            and index_reach > 0.95):
-        return "FINGER_HEART"
 
     if n == 0:
         if f.thumb and f.thumb_dir > 0.45:
@@ -90,15 +105,13 @@ def classify_hand(f: HandFeatures, pinch_threshold: float) -> str | None:
     if idx and not mid and not ring and not pinky:
         if f.thumb and f.pinch_ratio > 0.85:
             return "SPREAD"
-        return "POINT"
+        return None  # index seul : pas de geste associé
     if idx and mid and not ring and not pinky:
         return "V"
     if idx and mid and ring and not pinky:
         return "THREE"
     if idx and pinky and not mid and not ring:
         return "ROCK"
-    if pinky and not idx and not mid and not ring and f.thumb:
-        return "CALL"
     return None
 
 
@@ -113,17 +126,16 @@ def classify_two_hands(a: HandFeatures, b: HandFeatures, ga: str | None, gb: str
         thumb_y = (a.pts[THUMB_TIP, 1] + b.pts[THUMB_TIP, 1]) / 2
         if index_y < thumb_y - 0.25 * palm:  # index en haut (lobes), pouces en bas (pointe)
             return "TWO_HEART"
-    if ga == "THUMBS_UP" and gb == "THUMBS_UP":
+    pair = {ga, gb}
+    if pair == {"THUMBS_UP"}:
         return "TWO_THUMBS_UP"
-    if ga == "THUMBS_DOWN" and gb == "THUMBS_DOWN":
+    if pair == {"THUMBS_DOWN"}:
         return "TWO_THUMBS_DOWN"
-    if ga == "ROCK" and gb == "ROCK":
-        return "TWO_ROCK"
-    if ga == "V" and gb == "V":
+    if pair == {"V"}:
         return "TWO_V"
-    if ga == "FIST" and gb == "FIST":
-        return "TWO_FISTS"
-    if ga == "OPEN_PALM" and gb == "OPEN_PALM":
+    if pair == {"ROCK"}:
+        return "TWO_ROCK"
+    if pair == {"OPEN_PALM"}:
         dist = abs(a.center[0] - b.center[0])  # normalisé sur la largeur de l'image
         if dist > spread_threshold:
             return "TWO_OPEN_SPREAD"

@@ -1,35 +1,264 @@
-"""Fenêtre principale : barre latérale, barre d'état, écrans, zone de notification."""
+"""Fenêtre principale GCamtools : fenêtre sans bordure, en-tête, barre latérale, écrans, plein écran."""
 from __future__ import annotations
 
 import logging
 import threading
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton,
     QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
-from .. import __version__
+from ..camera.devices import list_cameras
 from ..core.paths import assets_dir
-from ..tracking.hand_tracker import download_model, find_model
+from ..tracking.hand_tracker import download_model, missing_models
 from . import theme
 from .app_context import AppContext
 from .icons import icon, icon_pixmap
-from .pages.animations import AnimationsPage
+from .neon import NeonPanel
+from .pages.about import AboutPage
 from .pages.captures import CapturesPage
-from .pages.filters import FiltersPage
+from .pages.effects import EffectsPage
 from .pages.gestures import GesturesPage
 from .pages.home import HomePage
-from .pages.image import ImagePage
 from .pages.settings import SettingsPage
-from .widgets import label
+from .neon import Background
+from .widgets import VideoView, label
 
 log = logging.getLogger(__name__)
 
-NAV = [("home", "Accueil"), ("hand", "Gestes"), ("sparkles", "Animations"), ("camera", "Image"),
-       ("filters", "Filtres"), ("gallery", "Captures"), ("settings", "Paramètres")]
+NAV = [("home", "Accueil"), ("wand", "Effets && Filtres"), ("hand", "Contrôle Gestes"), ("gallery", "Galerie"),
+       ("grid", "Paramètres"), ("info", "À propos")]
+EDGE = 6
+
+
+class EdgeGrip(QWidget):
+    """Poignée invisible de redimensionnement (fenêtre sans bordure)."""
+
+    def __init__(self, parent, edges: Qt.Edges, cursor: Qt.CursorShape):
+        super().__init__(parent)
+        self.edges = edges
+        self.setCursor(cursor)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.window().windowHandle():
+            self.window().windowHandle().startSystemResize(self.edges)
+
+
+class Header(QWidget):
+    """En-tête : logo, accroche, caméra connectée, boutons de fenêtre ; sert de poignée de déplacement."""
+
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win = win
+        self.setFixedHeight(112)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(22, 12, 20, 6)
+        lay.setSpacing(14)
+        emb = QLabel()
+        pm = QPixmap(str(assets_dir() / "emblem.png"))
+        if not pm.isNull():
+            emb.setPixmap(pm.scaled(QSize(86, 86), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        lay.addWidget(emb)
+        brand = QVBoxLayout()
+        brand.setSpacing(0)
+        word = QLabel()
+        wp = QPixmap(str(assets_dir() / "wordmark.png"))
+        if not wp.isNull():
+            word.setPixmap(wp.scaledToHeight(64, Qt.SmoothTransformation))
+        else:
+            word.setText("GCamtools")
+            word.setObjectName("H1")
+        brand.addWidget(word)
+        brand.addWidget(label("Caméra intelligente • Effets avancés • Contrôle par gestes", "Tagline"))
+        lay.addLayout(brand)
+        lay.addStretch()
+        self.toast = QLabel()
+        self.toast.setStyleSheet("background: rgba(46,229,157,0.15); border: 1px solid rgba(46,229,157,0.7); "
+                                 "border-radius: 14px; padding: 8px 16px; color: #aaffd8;")
+        self.toast.hide()
+        lay.addWidget(self.toast)
+        lay.addSpacing(10)
+        # pastille « Caméra connectée »
+        self.cam = QPushButton()
+        self.cam.setObjectName("CamPill")
+        self.cam.setMinimumWidth(300)
+        self.cam.setCursor(Qt.PointingHandCursor)
+        cl = QHBoxLayout(self.cam)
+        cl.setContentsMargins(18, 6, 16, 6)
+        self.dot = QLabel()
+        self.dot.setFixedSize(22, 22)
+        cl.addWidget(self.dot)
+        tv = QVBoxLayout()
+        tv.setSpacing(0)
+        self.cam_title = label("Caméra…", "H3")
+        self.cam_name = label("", "Muted")
+        tv.addWidget(self.cam_title)
+        tv.addWidget(self.cam_name)
+        cl.addLayout(tv, 1)
+        chev = QLabel()
+        chev.setPixmap(icon_pixmap("chevron", "#cfe0ff", 18))
+        cl.addWidget(chev)
+        self.cam.clicked.connect(self._camera_menu)
+        lay.addWidget(self.cam)
+        lay.addSpacing(14)
+        gear = QPushButton(icon("settings", "#ffffff", 26), "")
+        gear.setObjectName("Gear")
+        gear.setIconSize(QSize(26, 26))
+        gear.setToolTip("Paramètres")
+        gear.clicked.connect(lambda: win.go(4))
+        lay.addWidget(gear)
+        lay.addSpacing(6)
+        for name, obj, fn, tip in (("minimize", "Win", win.showMinimized, "Réduire"),
+                                   ("maximize", "Win", win.toggle_max, "Agrandir"),
+                                   ("close", "WinClose", win.close, "Fermer")):
+            b = QPushButton(icon(name, "#ffffff", 20), "")
+            b.setObjectName(obj)
+            b.setIconSize(QSize(20, 20))
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            lay.addWidget(b)
+            if name == "maximize":
+                self.max_btn = b
+        self.set_camera("opening", "")
+
+    def set_camera(self, state: str, name: str) -> None:
+        col = {"running": QColor(46, 229, 157), "opening": QColor(255, 190, 60), "error": QColor(255, 59, 92)}.get(state, QColor(120, 130, 160))
+        pm = QPixmap(44, 44)
+        pm.fill(Qt.transparent)
+        from PySide6.QtGui import QPainter
+
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(col.red(), col.green(), col.blue(), 70))
+        p.drawEllipse(0, 0, 44, 44)
+        p.setBrush(col)
+        p.drawEllipse(9, 9, 26, 26)
+        p.end()
+        pm.setDevicePixelRatio(2.0)
+        self.dot.setPixmap(pm)
+        self.cam_title.setText({"running": "Caméra connectée", "opening": "Connexion…", "error": "Caméra indisponible"}.get(state, "Caméra arrêtée"))
+        if name:
+            self.cam_name.setText(name)
+
+    def _camera_menu(self) -> None:
+        menu = QMenu(self)
+        try:
+            cams = [d for d in list_cameras() if not d.is_virtual]
+        except Exception:
+            cams = []
+        cur = int(self.win.ctx.settings.get("camera.index", 0))
+        for d in cams or []:
+            a = menu.addAction(("✓  " if d.index == cur else "     ") + d.name)
+            a.triggered.connect(lambda _=False, i=d.index, n=d.name: self.win.choose_camera(i, n))
+        if not cams:
+            menu.addAction("Aucune webcam détectée").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Réglages du pilote de la webcam…").triggered.connect(self.win.ctx.pipeline.open_driver_settings)
+        menu.exec(self.cam.mapToGlobal(QPoint(0, self.cam.height() + 4)))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.window().windowHandle():
+            self.window().windowHandle().startSystemMove()
+
+    def mouseDoubleClickEvent(self, e):
+        self.win.toggle_max()
+
+
+class Sidebar(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win = win
+        self.setFixedWidth(300)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 4, 6, 14)
+        lay.setSpacing(4)
+        nav = NeonPanel(margins=(16, 16, 16, 16))
+        nl = nav.layout()
+        nl.setSpacing(6)
+        self.group = QButtonGroup(self)
+        self.buttons: list[QPushButton] = []
+        for i, (ic, name) in enumerate(NAV):
+            b = QPushButton(icon(ic, "#cfe0ff", 24), "   " + name)
+            b.setIconSize(QSize(24, 24))
+            b.setObjectName("Nav")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, i=i: win.go(i))
+            self.group.addButton(b, i)
+            self.buttons.append(b)
+            nl.addWidget(b)
+        # carte « webcam GCamtools » (à la place de l'offre Pro de la maquette)
+        card = QWidget()
+        card.setObjectName("VCard")
+        card.setAttribute(Qt.WA_StyledBackground, True)
+        card.setStyleSheet("QWidget#VCard { background: rgba(16,28,72,0.9); border: 1px solid rgba(110,130,255,0.55); "
+                           "border-radius: 16px; }")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 12, 14, 14)
+        hr = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(icon_pixmap("broadcast", "#ffc83d", 26))
+        hr.addWidget(ic)
+        t = QLabel("Webcam GCamtools")
+        t.setStyleSheet("color: #ffd45a; font-size: 18px;")
+        hr.addWidget(t)
+        hr.addStretch()
+        cl.addLayout(hr)
+        self.vcam_btn = QPushButton()
+        self.vcam_btn.setObjectName("Primary")
+        self.vcam_btn.setMinimumHeight(54)
+        self.vcam_btn.setStyleSheet("font-size: 15px; padding: 6px 10px;")
+        self.vcam_btn.clicked.connect(lambda: win.ctx.pipeline.set_virtual_camera(not win.ctx.pipeline.vcam.running))
+        cl.addWidget(self.vcam_btn)
+        nl.addSpacing(10)
+        nl.addWidget(card)
+        lay.addWidget(nav)
+        lay.addStretch()
+        # logo + statut (à la place de l'illustration de la maquette)
+        brand = NeonPanel(margins=(14, 12, 14, 12))
+        logo = QLabel()
+        pm = QPixmap(str(assets_dir() / "logo.png"))
+        if not pm.isNull():
+            logo.setPixmap(pm.scaledToWidth(236, Qt.SmoothTransformation))
+        logo.setAlignment(Qt.AlignCenter)
+        brand.layout().addWidget(logo)
+        tag = QLabel("Révolutionnez votre webcam !")
+        tag.setAlignment(Qt.AlignCenter)
+        tag.setStyleSheet("font-size: 16px; color: white;")
+        tag.setWordWrap(True)
+        brand.layout().addWidget(tag)
+        lay.addWidget(brand)
+        self.status = QLabel()
+        self.status.setStyleSheet("font-size: 15px; padding-left: 10px;")
+        lay.addWidget(self.status)
+        self.set_status("ready")
+        self.set_vcam(False)
+
+    def set_vcam(self, on: bool) -> None:
+        self.vcam_btn.setText("✓  Active dans vos visios\nCliquer pour couper" if on else "Activer dans vos visios  ›")
+
+    def set_status(self, state: str, text: str = "") -> None:
+        col, msg = {"ready": ("#2ee59d", "Prêt à l'emploi !"), "warn": ("#ffb347", text), "error": ("#ff3b5c", text)}[state]
+        self.status.setText(f"<span style='color:{col}; font-size:20px'>●</span>&nbsp; {msg}")
+
+
+class FullscreenPreview(QWidget):
+    def __init__(self):
+        super().__init__(None, Qt.Window)
+        self.setWindowTitle("GCamtools — plein écran")
+        self.setStyleSheet("background: black;")
+        self.view = VideoView(self, radius=0, placeholder="")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.view)
+        QShortcut(QKeySequence("Escape"), self, activated=self.close)
+        QShortcut(QKeySequence("F11"), self, activated=self.close)
+
+    def mouseDoubleClickEvent(self, e):
+        self.close()
 
 
 class MainWindow(QMainWindow):
@@ -39,90 +268,43 @@ class MainWindow(QMainWindow):
     def __init__(self, ctx: AppContext):
         super().__init__()
         self.ctx = ctx
-        self.setWindowTitle("GestureCam")
+        self.setWindowTitle("GCamtools")
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         ico = assets_dir() / "icon.png"
-        self.setWindowIcon(QIcon(str(ico)) if ico.exists() else QIcon(icon_pixmap("hand", theme.ACCENT, 64)))
-        self.resize(1440, 880)
-        self.setMinimumSize(1100, 680)
+        self.setWindowIcon(QIcon(str(ico)) if ico.exists() else QIcon(icon_pixmap("camera", theme.ACCENT2, 64)))
+        self.resize(1680, 960)
+        self.setMinimumSize(1280, 780)
 
-        root = QWidget()
-        root.setObjectName("Root")
-        self.setCentralWidget(root)
-        lay = QHBoxLayout(root)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-
-        # ---------------------------------------------------- barre latérale
-        side = QWidget()
-        side.setObjectName("Sidebar")
-        side.setFixedWidth(214)
-        sl = QVBoxLayout(side)
-        sl.setContentsMargins(14, 20, 14, 16)
-        sl.setSpacing(6)
-        brand = QHBoxLayout()
-        logo = QLabel()
-        logo.setPixmap(icon_pixmap("hand", theme.ACCENT2, 30))
-        brand.addWidget(logo)
-        bt = QVBoxLayout()
-        bt.setSpacing(0)
-        t = QLabel("GESTURE<span style='color:#00d4ff'>CAM</span>")
-        t.setObjectName("Logo")
-        bt.addWidget(t)
-        bt.addWidget(label("STUDIO GESTUEL", "LogoSub"))
-        brand.addLayout(bt)
-        brand.addStretch()
-        sl.addLayout(brand)
-        sl.addSpacing(22)
-        self.nav = QButtonGroup(self)
-        self.nav_buttons: list[QPushButton] = []
-        for i, (ic, name) in enumerate(NAV):
-            b = QPushButton(icon(ic, theme.MUTED, 18), "  " + name)
-            b.setIconSize(QSize(18, 18))
-            b.setObjectName("Nav")
-            b.setCheckable(True)
-            b.clicked.connect(lambda _=False, i=i: self.go(i))
-            self.nav.addButton(b, i)
-            self.nav_buttons.append(b)
-            sl.addWidget(b)
-        sl.addStretch()
-        self.side_gesture = label("", "Small", wrap=True)
-        sl.addWidget(self.side_gesture)
-        sl.addWidget(label(f"v{__version__} · 100 % local", "Small"))
-        lay.addWidget(side)
-
-        # ---------------------------------------------------- contenu
-        main = QVBoxLayout()
-        main.setContentsMargins(0, 0, 0, 0)
-        main.setSpacing(0)
-        top = QWidget()
-        top.setFixedHeight(48)
-        tl = QHBoxLayout(top)
-        tl.setContentsMargins(22, 10, 22, 0)
-        tl.setSpacing(8)
-        self.chip_cam = label("Caméra…", "Chip")
-        self.chip_track = label("Mains…", "Chip")
-        self.chip_vcam = label("Caméra virtuelle : off", "Chip")
-        self.chip_rec = label("REC", "ChipRec")
-        self.chip_rec.hide()
-        self.chip_profile = label("", "Chip")
-        for w in (self.chip_cam, self.chip_track, self.chip_vcam, self.chip_rec):
-            tl.addWidget(w)
-        tl.addStretch()
-        self.toast_lbl = label("", "ChipOn")
-        self.toast_lbl.hide()
-        tl.addWidget(self.toast_lbl)
-        tl.addWidget(self.chip_profile)
-        main.addWidget(top)
-
+        bg = Background()
+        self.setCentralWidget(bg)
+        root = QVBoxLayout(bg)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.header = Header(self)
+        root.addWidget(self.header)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self.sidebar = Sidebar(self)
+        row.addWidget(self.sidebar)
         self.stack = QStackedWidget()
-        self.pages = [HomePage(ctx), GesturesPage(ctx), AnimationsPage(ctx), ImagePage(ctx), FiltersPage(ctx),
-                      CapturesPage(ctx), SettingsPage(ctx)]
+        self.pages = [HomePage(ctx), EffectsPage(ctx), GesturesPage(ctx), CapturesPage(ctx), SettingsPage(ctx),
+                      AboutPage(ctx)]
         for p in self.pages:
             self.stack.addWidget(p)
-        main.addWidget(self.stack, 1)
-        lay.addLayout(main, 1)
+        row.addWidget(self.stack, 1)
+        root.addLayout(row, 1)
 
-        # ---------------------------------------------------- signaux
+        # poignées de redimensionnement
+        self._grips = [
+            EdgeGrip(bg, Qt.LeftEdge, Qt.SizeHorCursor), EdgeGrip(bg, Qt.RightEdge, Qt.SizeHorCursor),
+            EdgeGrip(bg, Qt.TopEdge, Qt.SizeVerCursor), EdgeGrip(bg, Qt.BottomEdge, Qt.SizeVerCursor),
+            EdgeGrip(bg, Qt.TopEdge | Qt.LeftEdge, Qt.SizeFDiagCursor),
+            EdgeGrip(bg, Qt.BottomEdge | Qt.RightEdge, Qt.SizeFDiagCursor),
+            EdgeGrip(bg, Qt.TopEdge | Qt.RightEdge, Qt.SizeBDiagCursor),
+            EdgeGrip(bg, Qt.BottomEdge | Qt.LeftEdge, Qt.SizeBDiagCursor),
+        ]
+
         ctx.bridge.frame.connect(self._on_frame)
         ctx.bridge.event.connect(self._on_event)
         self.model_progress.connect(self._model_progress)
@@ -134,50 +316,90 @@ class MainWindow(QMainWindow):
         self._change_timer.timeout.connect(self._flush_changes)
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
-        self._toast_timer.timeout.connect(self.toast_lbl.hide)
+        self._toast_timer.timeout.connect(self.header.toast.hide)
         self._progress: QProgressDialog | None = None
+        self._full: FullscreenPreview | None = None
         self._setup_tray()
-        self.go(int(ctx.settings.get("ui.last_page", 0)) if 0 <= int(ctx.settings.get("ui.last_page", 0)) < len(NAV) else 0)
-        self._update_profile_chip()
+        last = int(ctx.settings.get("ui.last_page", 0))
+        self.go(last if 0 <= last < len(NAV) else 0)
+        self._cam_name = ""
         QTimer.singleShot(400, self._check_model)
+        QTimer.singleShot(200, self._load_camera_name)
 
-    # ------------------------------------------------------------ navigation
+    # ------------------------------------------------------------ fenêtre
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        w, h = self.centralWidget().width(), self.centralWidget().height()
+        g = self._grips
+        g[0].setGeometry(0, EDGE, EDGE, h - 2 * EDGE)
+        g[1].setGeometry(w - EDGE, EDGE, EDGE, h - 2 * EDGE)
+        g[2].setGeometry(EDGE, 0, w - 2 * EDGE, EDGE)
+        g[3].setGeometry(EDGE, h - EDGE, w - 2 * EDGE, EDGE)
+        g[4].setGeometry(0, 0, EDGE * 2, EDGE * 2)
+        g[5].setGeometry(w - EDGE * 2, h - EDGE * 2, EDGE * 2, EDGE * 2)
+        g[6].setGeometry(w - EDGE * 2, 0, EDGE * 2, EDGE * 2)
+        g[7].setGeometry(0, h - EDGE * 2, EDGE * 2, EDGE * 2)
+        for gr in g:
+            gr.raise_()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if hasattr(self, "header"):
+            self.header.max_btn.setIcon(icon("restore" if self.isMaximized() else "maximize", "#ffffff", 20))
+            for gr in self._grips:
+                gr.setVisible(not self.isMaximized())
+
+    def toggle_max(self) -> None:
+        self.showNormal() if self.isMaximized() else self.showMaximized()
+
     def go(self, i: int) -> None:
         self.stack.setCurrentIndex(i)
-        self.nav_buttons[i].setChecked(True)
-        for j, (ic, _n) in enumerate(NAV):
-            self.nav_buttons[j].setIcon(icon(ic, "#ffffff" if j == i else theme.MUTED, 18))
+        self.sidebar.buttons[i].setChecked(True)
         self.ctx.settings.set("ui.last_page", i)
+
+    def open_effects_tab(self, tab: int) -> None:
+        self.go(1)
+        self.pages[1].show_tab(tab)
 
     def refresh_all(self) -> None:
         for p in self.pages:
             if hasattr(p, "refresh"):
                 p.refresh()
-        self._update_profile_chip()
 
     def toast(self, text: str, ms: int = 2500) -> None:
-        self.toast_lbl.setText(text)
-        self.toast_lbl.show()
+        self.header.toast.setText(text)
+        self.header.toast.show()
         self._toast_timer.start(ms)
 
-    def _update_profile_chip(self) -> None:
-        self.chip_profile.setText("Profil : " + self.ctx.settings.get("active_profile", "Par défaut"))
+    def choose_camera(self, index: int, name: str) -> None:
+        self.ctx.set("camera.index", index)
+        self._cam_name = name
+        self.header.set_camera("opening", name)
+        self.ctx.pipeline.restart_camera()
+
+    def _load_camera_name(self) -> None:
+        try:
+            cur = int(self.ctx.settings.get("camera.index", 0))
+            for d in list_cameras():
+                if d.index == cur:
+                    self._cam_name = d.name
+            self.header.set_camera(self.ctx.pipeline.camera.status.state, self._cam_name or f"Caméra {cur}")
+        except Exception:
+            pass
+
+    def show_fullscreen_preview(self) -> None:
+        if self._full is None:
+            self._full = FullscreenPreview()
+        self._full.showFullScreen()
 
     # ------------------------------------------------------------ flux & événements
     def _on_frame(self, img, st) -> None:
         try:
-            page = self.stack.currentWidget()
-            page.on_frame(img, st)
-            if st.gesture:
-                self.side_gesture.setText(f"✋ {st.gesture_label}")
-            else:
-                self.side_gesture.setText("")
-            self.chip_rec.setVisible(st.recording)
-            if st.recording:
-                t = int(st.rec_time)
-                self.chip_rec.setText(f"● REC {t // 60:02d}:{t % 60:02d}")
+            self.stack.currentWidget().on_frame(img, st)
+            if self._full is not None and self._full.isVisible():
+                self._full.view.set_image(img)
             if self._tray:
-                self._tray.setToolTip(f"GestureCam — {st.fps:.0f} i/s" + (" — REC" if st.recording else ""))
+                self._tray.setToolTip(f"GCamtools — {st.fps:.0f} i/s" + (" — REC" if st.recording else ""))
         finally:
             self.ctx.bridge.frame_consumed()
 
@@ -188,27 +410,30 @@ class MainWindow(QMainWindow):
                 self._change_timer.start()
             return
         if kind == "camera":
-            obj = "ChipOn" if data.state == "running" else ("ChipWarn" if data.state == "error" else "Chip")
-            text = {"running": "Caméra : active", "opening": "Caméra : ouverture…", "error": "Caméra : erreur",
-                    "stopped": "Caméra : arrêtée"}.get(data.state, data.state)
-            self._chip(self.chip_cam, text, obj)
+            self.header.set_camera(data.state, self._cam_name or "")
+            if data.state == "error":
+                self.sidebar.set_status("error", "Caméra indisponible")
+            elif data.state == "running":
+                self.sidebar.set_status("ready")
         elif kind == "tracker_error":
-            self._chip(self.chip_track, "Suivi des mains : indisponible", "ChipWarn")
+            self.sidebar.set_status("warn", "Gestes indisponibles")
         elif kind == "vcam":
             ok, msg = data
-            self._chip(self.chip_vcam, "Caméra virtuelle : on" if ok else "Caméra virtuelle : off", "ChipOn" if ok else "Chip")
+            self.sidebar.set_vcam(ok)
             if not ok and "Aucune webcam virtuelle" in msg:
-                QMessageBox.warning(self, "Caméra virtuelle", msg)
+                QMessageBox.warning(self, "Webcam GCamtools", msg)
         elif kind == "photo":
-            self.toast("Photo enregistrée")
+            self.toast("📷  Photo enregistrée")
             self._notify("Photo enregistrée", str(data))
         elif kind == "record":
             on, path, err = data
             if err:
                 QMessageBox.warning(self, "Enregistrement", f"Problème d'enregistrement : {err}")
             elif not on and path:
-                self.toast("Vidéo enregistrée")
+                self.toast("🎬  Vidéo enregistrée")
                 self._notify("Vidéo enregistrée", str(path))
+        elif kind == "privacy":
+            self.toast("Caméra masquée — ouvrez la main pour la réactiver" if data else "Caméra réactivée", 2000)
         elif kind == "learning_done":
             self.toast("Geste appris !" if data else "Apprentissage échoué")
         elif kind == "calibration_done":
@@ -220,8 +445,6 @@ class MainWindow(QMainWindow):
                 p.on_event(kind, data)
             except Exception:
                 log.exception("on_event %s", type(p).__name__)
-        if self.ctx.pipeline.tracker.ready and self.chip_track.text() != "Suivi des mains : actif":
-            self._chip(self.chip_track, "Suivi des mains : actif", "ChipOn")
 
     def _flush_changes(self) -> None:
         kinds, self._pending_changes = self._pending_changes, set()
@@ -234,30 +457,20 @@ class MainWindow(QMainWindow):
                 except Exception:
                     log.exception("refresh %s", type(p).__name__)
 
-    @staticmethod
-    def _chip(lbl: QLabel, text: str, obj: str) -> None:
-        lbl.setText(text)
-        if lbl.objectName() != obj:
-            lbl.setObjectName(obj)
-            lbl.style().unpolish(lbl)
-            lbl.style().polish(lbl)
-
-    # ------------------------------------------------------------ modèle MediaPipe
+    # ------------------------------------------------------------ modèles MediaPipe
     def _check_model(self) -> None:
-        if find_model() is None:
+        if missing_models():
             r = QMessageBox.question(
-                self, "Modèle de reconnaissance des mains",
-                "Le modèle officiel MediaPipe de reconnaissance des mains (≈ 7,5 Mo) n'est pas encore installé.\n\n"
-                "Le télécharger maintenant ? C'est le seul accès Internet de GestureCam ; "
-                "aucune image n'est envoyée.")
+                self, "GCamtools",
+                "Les modèles officiels MediaPipe (reconnaissance des mains ≈ 7,5 Mo, détourage pour le flou "
+                "d'arrière-plan ≈ 0,3 Mo) ne sont pas encore installés.\n\nLes télécharger maintenant ? C'est le "
+                "seul accès Internet de GCamtools ; aucune image n'est envoyée.")
             if r == QMessageBox.Yes:
                 self.download_model()
-        else:
-            self._chip(self.chip_track, "Suivi des mains : chargement…", "Chip")
 
     def download_model(self) -> None:
-        self._progress = QProgressDialog("Téléchargement du modèle de main…", None, 0, 100, self)
-        self._progress.setWindowTitle("GestureCam")
+        self._progress = QProgressDialog("Téléchargement des modèles…", None, 0, 100, self)
+        self._progress.setWindowTitle("GCamtools")
         self._progress.setWindowModality(Qt.WindowModal)
         self._progress.show()
 
@@ -279,13 +492,12 @@ class MainWindow(QMainWindow):
             self._progress.close()
             self._progress = None
         if err:
-            QMessageBox.warning(self, "GestureCam",
-                                f"Téléchargement impossible : {err}\n\nVous pouvez placer manuellement le fichier "
-                                "hand_landmarker.task dans le dossier « models » des données de l'application.")
+            QMessageBox.warning(self, "GCamtools", f"Téléchargement impossible : {err}")
         else:
             self.ctx.pipeline.tracker.reload()
-            self.toast("Modèle installé")
-            self.pages[-1].refresh()
+            self.sidebar.set_status("ready")
+            self.toast("Modèles installés")
+            self.pages[4].refresh()
 
     # ------------------------------------------------------------ zone de notification
     def _setup_tray(self) -> None:
@@ -294,9 +506,10 @@ class MainWindow(QMainWindow):
             return
         tray = QSystemTrayIcon(self.windowIcon(), self)
         menu = QMenu()
-        for text, fn in (("Afficher GestureCam", self.show_normal), ("Prendre une photo", self.ctx.pipeline.take_photo),
-                         ("Démarrer/arrêter l'enregistrement", self.ctx.pipeline.toggle_record),
-                         ("Caméra virtuelle on/off", lambda: self.ctx.pipeline.set_virtual_camera(not self.ctx.pipeline.vcam.running))):
+        for text, fn in (("Afficher GCamtools", self.show_normal), ("Prendre une photo", self.ctx.pipeline.take_photo),
+                         ("Démarrer / arrêter l'enregistrement", self.ctx.pipeline.toggle_record),
+                         ("Webcam GCamtools on/off", lambda: self.ctx.pipeline.set_virtual_camera(not self.ctx.pipeline.vcam.running)),
+                         ("Masquer / réactiver la caméra", lambda: self.ctx.pipeline.set_privacy(not self.ctx.pipeline.privacy))):
             a = QAction(text, menu)
             a.triggered.connect(fn)
             menu.addAction(a)
@@ -327,12 +540,15 @@ class MainWindow(QMainWindow):
         if self.ctx.settings.get("ui.confirm_quit") and self._tray and not getattr(self, "_quitting", False):
             e.ignore()
             self.hide()
-            self._tray.showMessage("GestureCam", "GestureCam continue en arrière-plan (caméra virtuelle active).",
+            self._tray.showMessage("GCamtools", "GCamtools continue en arrière-plan (webcam active).",
                                    QSystemTrayIcon.Information, 2500)
             return
         self.ctx.settings.save()
         self.ctx.pipeline.stop()
+        if self._full is not None:
+            self._full.close()
         if self._tray:
             self._tray.hide()
         e.accept()
         QApplication.instance().quit()
+

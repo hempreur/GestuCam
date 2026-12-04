@@ -1,8 +1,8 @@
-"""Webcam virtuelle native « GestureCam » (Windows, DirectShow).
+"""Webcam virtuelle native « GCamtools » (Windows, DirectShow).
 
 Le pilote est une DLL (Softcam adaptée, licence MIT) enregistrée une fois dans Windows. Elle apparaît
-sous le nom « GestureCam » dans Zoom, Teams, Discord, Google Meet, OBS, Skype, les navigateurs…
-GestureCam lui envoie ses images par mémoire partagée via l'API scCreateCamera / scSendFrame.
+sous le nom « GCamtools » dans Zoom, Teams, Discord, Google Meet, OBS, Skype, les navigateurs…
+GCamtools lui envoie ses images par mémoire partagée via l'API scCreateCamera / scSendFrame.
 """
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ from ..core.paths import assets_dir, data_dir
 log = logging.getLogger(__name__)
 
 CLSID = "{4F314CCA-3B3A-4657-A9EC-786830E6CDBE}"
-DEVICE_NAME = "GestureCam"
-DLL_NAME = "GestureCamVirtualCam.dll"
-RELEASES_URL = "https://github.com/hempreur/GestuCam/releases/latest/download/GestureCam-VirtualCam-driver.zip"
+DEVICE_NAME = "GCamtools"
+DLL_NAME = "GCamtoolsVirtualCam.dll"
+RELEASES_URL = "https://github.com/hempreur/GestuCam/releases/latest/download/GCamtools-VirtualCam-driver.zip"
 
 
 def dll_dirs() -> list[Path]:
@@ -92,7 +92,7 @@ def _stable_copy() -> tuple[Path, Path | None]:
     (utile pour la version portable, qui peut être déplacée)."""
     import shutil
 
-    dest_root = Path(os.environ.get("ProgramData", str(data_dir()))) / "GestureCam" / "vcam"
+    dest_root = Path(os.environ.get("ProgramData", str(data_dir()))) / "GCamtools" / "vcam"
     out: list[Path | None] = []
     for arch in ("x64", "x86"):
         src = dll_path(arch)
@@ -108,12 +108,12 @@ def _stable_copy() -> tuple[Path, Path | None]:
         except OSError:
             out.append(src)
     if out[0] is None:
-        raise FileNotFoundError("Pilote GestureCam introuvable (GestureCamVirtualCam.dll).")
+        raise FileNotFoundError("Pilote GCamtools introuvable (GCamtoolsVirtualCam.dll).")
     return out[0], out[1]  # type: ignore[return-value]
 
 
 def install() -> bool:
-    """Enregistre la webcam GestureCam (64 bits + 32 bits). Demande les droits administrateur."""
+    """Enregistre la webcam GCamtools (64 bits + 32 bits). Demande les droits administrateur."""
     if sys.platform != "win32":
         return False
     x64, x86 = _stable_copy()
@@ -157,13 +157,13 @@ def download_driver(progress=None) -> Path:
 
 
 class NativeCamera:
-    """Émetteur d'images vers la webcam GestureCam."""
+    """Émetteur d'images vers la webcam GCamtools."""
 
     def __init__(self, width: int, height: int, fps: float):
         if sys.platform != "win32":
-            raise RuntimeError("La webcam GestureCam native n'existe que sous Windows.")
+            raise RuntimeError("La webcam GCamtools native n'existe que sous Windows.")
         if not is_registered():
-            raise RuntimeError("La webcam GestureCam n'est pas installée (Paramètres → Installer la webcam GestureCam).")
+            raise RuntimeError("La webcam GCamtools n'est pas installée (Paramètres → Installer la webcam GCamtools).")
         if width % 4 or height % 4:
             raise ValueError("La largeur et la hauteur doivent être des multiples de 4.")
         path = dll_path("x64") or Path(registered_path())
@@ -177,7 +177,7 @@ class NativeCamera:
         # framerate 0 : chaque image est transmise immédiatement (source temps réel)
         self._cam = self._dll.scCreateCamera(width, height, 0.0)
         if not self._cam:
-            raise RuntimeError("Impossible de créer la webcam GestureCam (déjà utilisée par une autre instance ?).")
+            raise RuntimeError("Impossible de créer la webcam GCamtools (déjà utilisée par une autre instance ?).")
         self.width, self.height = width, height
         self.device = DEVICE_NAME
 

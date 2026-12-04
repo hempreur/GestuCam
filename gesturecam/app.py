@@ -1,4 +1,4 @@
-"""Point d'entrée de l'application GestureCam."""
+"""Point d'entrée de l'application GCamtools."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +21,7 @@ def _excepthook(exc_type, exc, tb):
         from PySide6.QtWidgets import QApplication, QMessageBox
 
         if QApplication.instance():
-            QMessageBox.critical(None, "GestureCam — erreur",
+            QMessageBox.critical(None, "GCamtools — erreur",
                                  f"Une erreur inattendue s'est produite :\n\n{exc}\n\nDétails dans le journal.")
     except Exception:
         pass
@@ -63,6 +63,26 @@ def selftest() -> int:
         t.close()
         return f"{p.name} chargé, {len(hands)} main sur image vide"
 
+    def _seg():
+        from .tracking.segmenter import SegmenterThread
+
+        t = SegmenterThread()
+        t.start()
+        img = np.zeros((720, 1280, 3), np.uint8)
+        import cv2
+
+        cv2.circle(img, (640, 420), 220, (180, 160, 150), -1)
+        for i in range(30):
+            t.submit(img, i / 30, True)
+            time.sleep(0.05)
+            if t.mask() is not None:
+                break
+        m = t.mask()
+        t.stop()
+        if m is None:
+            raise RuntimeError(t.error or "aucun masque produit")
+        return f"masque {m.shape[1]}x{m.shape[0]} produit"
+
     def _vcam():
         from .output.virtual_camera import VirtualCamera
 
@@ -102,16 +122,17 @@ def selftest() -> int:
 
     check("MediaPipe", _mp)
     check("Modèle de main", _model)
+    check("Détourage (flou d'arrière-plan)", _seg)
     check("Pipeline vidéo, animations, photo, enregistrement", _pipeline)
     check("Caméra virtuelle", _vcam)
-    text = "GestureCam — autodiagnostic\n" + "\n".join(report)
+    text = "GCamtools — autodiagnostic\n" + "\n".join(report)
     log.info(text)
     print(text)
     return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="GestureCam")
+    ap = argparse.ArgumentParser(prog="GCamtools")
     ap.add_argument("--minimized", action="store_true", help="démarrer réduit dans la zone de notification")
     ap.add_argument("--demo", action="store_true", help="utiliser une source vidéo de démonstration (sans webcam)")
     ap.add_argument("--video", help="utiliser un fichier vidéo comme source")
