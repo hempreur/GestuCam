@@ -55,6 +55,7 @@ class Enhancer:
         self._dn_lut_key = None
         self._dn_lut: np.ndarray | None = None
         self.stats = {"mean": 0.0, "gain": 1.0, "gamma": 1.0}
+        self.fast = False  # très haute définition : variantes allégées des traitements coûteux
 
     def reset(self) -> None:
         self._prev = None
@@ -65,10 +66,12 @@ class Enhancer:
         dt = max(1e-3, min(0.2, dt))
         # 1) réduction du bruit temporelle (avant toute amplification de lumière)
         dn = float(enh.get("denoise", 0))
-        if dn > 0.5:
+        if dn > 0.5 and not self.fast:
             img = self._denoise(img, dn)
         else:
             self._prev = None
+            if dn > 60 and self.fast:
+                img = self._chroma_denoise(img, dn)
 
         # 2) mesures sur une vignette réduite (coût négligeable)
         small = cv2.resize(img, (160, 90), interpolation=cv2.INTER_AREA)
@@ -96,29 +99,40 @@ class Enhancer:
 
         # 5) vibrance et décalage de teinte (HSV)
         vib, hue = float(col.get("vibrance", 0)), float(col.get("hue", 0))
+        if self.fast and abs(vib) <= 15:
+            vib = 0.0  # en très haute définition, une vibrance légère ne vaut pas son coût
         if abs(vib) > 0.5 or abs(hue) > 0.5:
             img = self._hsv(img, vib, hue)
 
         # 6) lissage de la peau (filtre bilatéral à demi-résolution)
         skin = float(enh.get("skin", 0))
         if skin > 0.5:
-            img = self._skin(img, skin)
+            img = self._skin(img, skin, 4 if self.fast else 2)
 
         # 7) clarté (contraste local, grand rayon)
         cl = float(enh.get("clarity", 0))
+        if self.fast and cl <= 20:
+            cl = 0.0
         if cl > 0.5:
             h, w = img.shape[:2]
-            blur = cv2.GaussianBlur(cv2.resize(img, (w // 4, h // 4), interpolation=cv2.INTER_AREA), (0, 0), 6)
+            k = 8 if self.fast else 4
+            blur = cv2.GaussianBlur(cv2.resize(img, (w // k, h // k), interpolation=cv2.INTER_AREA), (0, 0), 24 / k)
             blur = cv2.resize(blur, (w, h), interpolation=cv2.INTER_LINEAR)
             a = cl / 100.0 * 0.6
             img = cv2.addWeighted(img, 1 + a, blur, -a, 0)
 
         # 8) netteté (masque flou, petit rayon)
         sh = float(enh.get("sharpen", 0)) + float(image.get("sharpness", 0))
+        if self.fast and img.shape[0] >= 1440 and sh <= 30:
+            sh = 0.0  # une source 4K est déjà nette : on évite une passe coûteuse
         if sh > 0.5:
-            blur = cv2.GaussianBlur(img, (0, 0), 1.2)
             a = min(2.0, sh / 100.0 * 1.2)
-            img = cv2.addWeighted(img, 1 + a, blur, -a, 0)
+            if self.fast:  # un seul passage de convolution 3x3
+                kern = np.array([[0, -a / 4, 0], [-a / 4, 1 + a, -a / 4], [0, -a / 4, 0]], np.float32)
+                img = cv2.filter2D(img, -1, kern)
+            else:
+                blur = cv2.GaussianBlur(img, (0, 0), 1.2)
+                img = cv2.addWeighted(img, 1 + a, blur, -a, 0)
         return img
 
     # ------------------------------------------------------------------ étapes
@@ -248,9 +262,9 @@ class Enhancer:
         return cv2.cvtColor(cv2.merge([h, s, v]), cv2.COLOR_HSV2BGR)
 
     @staticmethod
-    def _skin(img: np.ndarray, amount: float) -> np.ndarray:
+    def _skin(img: np.ndarray, amount: float, div: int = 2) -> np.ndarray:
         h, w = img.shape[:2]
-        small = cv2.resize(img, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+        small = cv2.resize(img, (w // div, h // div), interpolation=cv2.INTER_AREA)
         smooth = cv2.bilateralFilter(small, 5, 30 + amount * 0.5, 5)
         smooth = cv2.resize(smooth, (w, h), interpolation=cv2.INTER_LINEAR)
         # n'adoucit que les zones à faible détail (peau), conserve les contours (yeux, cheveux)

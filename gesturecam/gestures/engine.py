@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -61,6 +61,10 @@ class GestureEngine:
         self.last_update = None
         self._prev: dict[str, object] = {}
         self._swipe_hist: deque[tuple[float, float, float]] = deque(maxlen=30)
+        self._wave_hist: deque[tuple[float, float]] = deque(maxlen=90)
+        self._label_hist: dict[object, deque] = {}
+        self._speed = 0.0
+        self._last_center: tuple[float, np.ndarray] | None = None
         self.last_state = GestureState()
 
     def configure(self, gestures_cfg: dict, handedness: str) -> None:
@@ -104,7 +108,8 @@ class GestureEngine:
         pinch_thr = pinch_off if engaged else pinch_on
 
         feats = [extract(h, aspect) for h in hands]
-        labels = [self._label_hand(h, f, aspect, pinch_thr) for h, f in zip(hands, feats)]
+        raw_labels = [self._label_hand(h, f, aspect, pinch_thr) for h, f in zip(hands, feats)]
+        labels = self._smooth_labels(hands, raw_labels)
         state = GestureState(hand_labels=labels, hands=hands, dt=dt)
 
         raw: str | None = None
@@ -127,9 +132,32 @@ class GestureEngine:
             pos = (float(c[0]), float(c[1]))
         if hands:
             self.last_seen_hands = now
+            c = hands[p_idx].palm_center
+            if self._last_center is not None and now > self._last_center[0]:
+                v = float(np.linalg.norm(c - self._last_center[1])) / (now - self._last_center[0])
+                self._speed += (v - self._speed) * 0.35
+            self._last_center = (now, c.copy())
+        else:
+            self._last_center = None
+            self._speed = 0.0
+
+        # ---------------------------------------------------- main agitée (« coucou »)
+        waving = 0
+        if hands and len(hands) == 1 and labels[p_idx] in ("OPEN_PALM", "FOUR"):
+            self._wave_hist.append((now, float(hands[p_idx].palm_center[0])))
+            waving = self._count_reversals(now)
+            if waving >= 3:
+                b = bindings.get("WAVE", {})
+                if b.get("enabled", True) and now - self.last_fire.get("WAVE", -1e9) >= float(b.get("cooldown", 6.0)):
+                    self.last_fire["WAVE"] = now
+                    state.triggers.append(Trigger("WAVE", b.get("action", "none"), b.get("animation"), b.get("param"), (0.5, 0.45)))
+                    self.fired = True
+                self._wave_hist.clear()
+        else:
+            self._wave_hist.clear()
 
         # ---------------------------------------------------- balayages
-        if hands and labels[p_idx] in ("OPEN_PALM", "FOUR") and raw not in ("TWO_OPEN_SPREAD",):
+        if hands and not waving and labels[p_idx] in ("OPEN_PALM", "FOUR") and raw not in ("TWO_OPEN_SPREAD",):
             c = hands[p_idx].palm_center
             self._swipe_hist.append((now, float(c[0]), float(c[1])))
             swipe = self._detect_swipe(now, float(cfg.get("swipe_distance", 0.28)) / sens,
@@ -151,6 +179,8 @@ class GestureEngine:
         if raw != self.candidate:
             self.candidate, self.candidate_since = raw, now
         stable_time = float(cfg.get("stable_time", 0.10)) / sens
+        if self.current and self.current.startswith("TWO_"):
+            stable_time = max(stable_time, 0.25)  # les gestes à deux mains tolèrent un raté de détection
         if self.candidate != self.current and now - self.candidate_since >= stable_time:
             self.current, self.current_since, self.fired = self.candidate, now, False
             self._prev.clear()
@@ -187,6 +217,11 @@ class GestureEngine:
         else:
             cooldown = float(b.get("cooldown", 1.5))
             ready = now - self.last_fire.get(self.current, -1e9) >= cooldown
+            # un geste déclencheur doit être tenu à peu près immobile : évite les déclenchements
+            # pendant qu'on bouge la main (et la remise à zéro du zoom quand on fait coucou)
+            if not self.fired and (waving or self._speed > 0.55 * sens):
+                self.current_since = now
+                held = 0.0
             if self.fired:
                 state.progress = 1.0
             else:
@@ -199,6 +234,52 @@ class GestureEngine:
         return state
 
     # ----------------------------------------------------------------------
+    def _smooth_labels(self, hands: list[Hand], labels: list[str | None]) -> list[str | None]:
+        """Vote sur les 5 dernières formes de chaque main : supprime le scintillement d'une image."""
+        out = []
+        keys = []
+        for i, (h, lab) in enumerate(zip(hands, labels)):
+            key = h.track_id or f"i{i}"
+            keys.append(key)
+            hist = self._label_hist.setdefault(key, deque(maxlen=5))
+            if h.ghost and hist:
+                out.append(Counter(hist).most_common(1)[0][0])
+                continue
+            hist.append(lab)
+            cnt = Counter(hist).most_common()
+            best, n = cnt[0]
+            # en cas d'égalité, la forme la plus récente l'emporte
+            if len(cnt) > 1 and cnt[1][1] == n and lab in (best, cnt[1][0]):
+                best = lab
+            out.append(best)
+        for k in list(self._label_hist):
+            if k not in keys:
+                del self._label_hist[k]
+        return out
+
+    def _count_reversals(self, now: float, window: float = 1.6, amp: float = 0.035) -> int:
+        pts = [x for t, x in self._wave_hist if now - t <= window]
+        if len(pts) < 6:
+            return 0
+        rev, direction, ext, start = 0, 0, pts[0], pts[0]
+        for x in pts[1:]:
+            if direction == 0:
+                if x - start > amp:
+                    direction, ext = 1, x
+                elif start - x > amp:
+                    direction, ext = -1, x
+            elif direction == 1:
+                if x > ext:
+                    ext = x
+                elif ext - x > amp:
+                    rev, direction, ext = rev + 1, -1, x
+            else:
+                if x < ext:
+                    ext = x
+                elif x - ext > amp:
+                    rev, direction, ext = rev + 1, 1, x
+        return rev
+
     def _detect_swipe(self, now: float, dist: float, window: float) -> str | None:
         hist = [h for h in self._swipe_hist if now - h[0] <= window]
         if len(hist) < 3:

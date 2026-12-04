@@ -172,3 +172,75 @@ def test_custom_gesture_learning_and_matching():
     for i in range(10):
         st = e2.update(result(fist(), seq=i + 1), now=i / 30)
     assert st.label == "FIST"
+
+
+def test_finger_heart_vs_pinch():
+    # pouce croisé sur le milieu de l'index, bouts séparés
+    fh = make_hand((False, False, False, False), "folded",
+                   overrides={6: (-0.38, -1.3), 7: (-0.45, -1.55), 8: (-0.42, -1.8),
+                              2: (-0.45, -0.6), 3: (-0.5, -1.05), 4: (-0.5, -1.45)})
+    assert classify_hand(extract(fh, ASPECT), 0.3) == "FINGER_HEART"
+    assert classify_hand(extract(pinch(), ASPECT), 0.3) == "PINCH"
+
+
+def test_two_hand_new_reactions():
+    from tests.synthetic_hands import make_hand as mk
+    for fingers, thumb, expected in (((False,) * 4, "down", "TWO_THUMBS_DOWN"),
+                                     ((True, False, False, True), "folded", "TWO_ROCK")):
+        a, b = mk(fingers, thumb, center=(0.3, 0.6)), mk(fingers, thumb, center=(0.7, 0.6), handedness="Left")
+        fa, fb = extract(a, ASPECT), extract(b, ASPECT)
+        assert classify_two_hands(fa, fb, classify_hand(fa, 0.3), classify_hand(fb, 0.3), 0.45) == expected
+
+
+def test_wave_triggers_once_and_does_not_reset_zoom():
+    e = _engine()
+    t, fired = 0.0, []
+    for i in range(60):  # 2 s d'oscillation rapide de la main ouverte
+        x = 0.5 + 0.08 * np.sin(i / 30 * 2 * np.pi * 2.0)
+        fired += e.update(result(open_palm(center=(x, 0.55)), seq=i + 1), now=t).triggers
+        t += 1 / 30
+    gestures = [f.gesture for f in fired]
+    assert gestures.count("WAVE") == 1 and fired[0].animation == "lovarose"
+    assert "OPEN_PALM" not in gestures and "SWIPE_LEFT" not in gestures and "SWIPE_RIGHT" not in gestures
+
+
+def test_two_hand_gesture_survives_brief_loss():
+    """Une main perdue 3 images au milieu d'un geste à deux mains ne doit pas casser le maintien."""
+    e = _engine()
+    t, fired = 0.0, []
+    for i in range(30):
+        a, b = thumbs_up(center=(0.3, 0.6)), thumbs_up(center=(0.7, 0.6), handedness="Left")
+        hands = (a,) if i in (6, 7, 8) else (a, b)
+        fired += e.update(result(*hands, seq=i + 1), now=t).triggers
+        t += 1 / 30
+    assert [f.gesture for f in fired] == ["TWO_THUMBS_UP"]
+
+
+def test_label_flicker_is_smoothed():
+    e = _engine()
+    t, labels = 0.0, []
+    for i in range(30):
+        h = fist() if i % 7 == 3 else v_sign()  # une image erronée de temps en temps
+        h.track_id = 1
+        labels.append(e.update(result(h, seq=i + 1), now=t).label)
+        t += 1 / 30
+    assert labels[-15:] == ["V"] * 15
+
+
+def test_hand_tracks_stable_ids_and_sides():
+    from gesturecam.tracking.hand_tracker import HandTracks
+    tr = HandTracks()
+    left, right = open_palm(center=(0.3, 0.6)), open_palm(center=(0.7, 0.6))
+    ids = None
+    for i in range(10):
+        # MediaPipe inverse l'ordre et se trompe de côté une image sur deux
+        dets = [(right.landmarks, "Right", 0.9), (left.landmarks, "Right" if i % 2 else "Left", 0.6)]
+        if i % 2:
+            dets.reverse()
+        hands = tr.update(dets, i / 30, True, 0.5)
+        cur = {round(float(h.palm_center[0]), 1): (h.track_id, h.handedness) for h in hands}
+        ids = ids or cur
+        assert cur == ids
+    assert ids[0.3][1] == "Left" and ids[0.7][1] == "Right"
+    hands = tr.update([(right.landmarks, "Right", 0.9)], 10 / 30, True, 0.5)  # une main perdue
+    assert len(hands) == 2 and sum(h.ghost for h in hands) == 1

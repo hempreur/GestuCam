@@ -41,6 +41,8 @@ class Hand:
     landmarks: np.ndarray  # (21, 3) : x, y normalisés sur l'image source, z relatif
     handedness: str  # "Left" / "Right" (du point de vue de l'utilisateur)
     score: float = 1.0
+    track_id: int = 0  # identifiant stable d'une image à l'autre
+    ghost: bool = False  # main momentanément perdue, position conservée
 
     @property
     def palm_size(self) -> float:
@@ -105,7 +107,7 @@ class HandTracker:
         self.smoothing = smoothing
         self._landmarker = None
         self._last_ts_ms = 0
-        self._filters: dict[str, OneEuroFilter] = {}
+        self.tracks = HandTracks()
 
     def load(self) -> None:
         path = find_model()
@@ -147,28 +149,83 @@ class HandTracker:
         ts_ms = max(self._last_ts_ms + 1, int(t * 1000))
         self._last_ts_ms = ts_ms
         res = self._landmarker.detect_for_video(image, ts_ms)
-        hands: list[Hand] = []
-        seen: set[str] = set()
-        mc, beta = smoothing_to_params(self.smoothing)
+        dets = []
         for lms, handed in zip(res.hand_landmarks or [], res.handedness or []):
             arr = np.array([[p.x, p.y, p.z] for p in lms], dtype=np.float32)
             label = handed[0].category_name if handed else "Right"
-            score = float(handed[0].score) if handed else 1.0
+            score = float(handed[0].score) if handed else 0.5
             # MediaPipe suppose une image miroir ; sinon on inverse
             if not mirrored:
                 label = "Left" if label == "Right" else "Right"
-            if label in seen:  # deux mains avec la même étiquette : on dédoublonne
-                label = "Left" if label == "Right" else "Right"
-            seen.add(label)
-            f = self._filters.get(label)
-            if f is None:
-                f = self._filters[label] = OneEuroFilter(mc, beta)
-            f.min_cutoff, f.beta = mc, beta
-            hands.append(Hand(f(arr, t), label, score))
-        for k in list(self._filters):
-            if k not in seen:
-                self._filters[k].reset()
-        return hands
+            dets.append((arr, label, score))
+        return self.tracks.update(dets, t, mirrored, self.smoothing)
+
+
+class HandTracks:
+    """Suivi multi-mains : identifiants stables, vote gauche/droite, tolérance aux pertes brèves.
+
+    MediaPipe renvoie les mains dans un ordre variable et se trompe souvent de côté quand deux mains
+    sont proches ; on associe donc chaque détection à la piste la plus proche, on lisse chaque piste
+    séparément et on décide de la latéralité par vote sur les dernières images.
+    """
+
+    GRACE = 0.22  # s pendant lesquelles une main perdue est conservée
+
+    def __init__(self) -> None:
+        self.tracks: list[dict] = []
+        self._next = 1
+
+    def reset(self) -> None:
+        self.tracks.clear()
+
+    def update(self, dets: list, t: float, mirrored: bool, smoothing: float) -> list[Hand]:
+        mc, beta = smoothing_to_params(smoothing)
+        centers = [d[0][[0, 5, 9, 17], :2].mean(axis=0) for d in dets]
+        sizes = [float(np.linalg.norm(d[0][0, :2] - d[0][9, :2])) + 1e-3 for d in dets]
+        # association gloutonne par distance (2 mains : optimal en pratique)
+        pairs = []
+        for i, c in enumerate(centers):
+            for j, tr in enumerate(self.tracks):
+                d = float(np.linalg.norm(c - tr["center"]))
+                if d < max(0.25, 4.0 * sizes[i]):
+                    pairs.append((d, i, j))
+        pairs.sort()
+        used_d, used_t, assign = set(), set(), {}
+        for d, i, j in pairs:
+            if i in used_d or j in used_t:
+                continue
+            used_d.add(i)
+            used_t.add(j)
+            assign[i] = j
+        for i, (arr, label, score) in enumerate(dets):
+            if i in assign:
+                tr = self.tracks[assign[i]]
+            else:
+                tr = {"id": self._next, "filter": OneEuroFilter(mc, beta), "votes": [], "first": t}
+                self._next += 1
+                self.tracks.append(tr)
+            tr["filter"].min_cutoff, tr["filter"].beta = mc, beta
+            tr["lm"] = tr["filter"](arr, t)
+            tr["center"] = centers[i]
+            tr["last"] = t
+            tr["score"] = score
+            tr["votes"] = (tr["votes"] + [(label, score)])[-12:]
+            tr["seen"] = True
+        # pistes expirées
+        self.tracks = [tr for tr in self.tracks if t - tr.get("last", t) <= self.GRACE]
+        hands: list[Hand] = []
+        for tr in self.tracks:
+            right = sum(s for lab, s in tr["votes"] if lab == "Right")
+            left = sum(s for lab, s in tr["votes"] if lab == "Left")
+            tr["label"] = "Right" if right >= left else "Left"
+            ghost = not tr.pop("seen", False)
+            hands.append(Hand(tr["lm"], tr["label"], tr.get("score", 0.5), tr["id"], ghost))
+        # deux mains du même côté : on tranche par la position horizontale
+        if len(hands) == 2 and hands[0].handedness == hands[1].handedness:
+            a, b = sorted(hands, key=lambda h: h.palm_center[0])
+            # image miroir : la main droite de l'utilisateur apparaît à droite
+            a.handedness, b.handedness = ("Left", "Right") if mirrored else ("Right", "Left")
+        return hands[:2]
 
 
 class TrackerThread:
@@ -257,6 +314,8 @@ class TrackerThread:
             h, w = frame.shape[:2]
             if w > pw:
                 frame = cv2.resize(frame, (pw, int(h * pw / w)), interpolation=cv2.INTER_AREA)
+            if mirrored:
+                frame = cv2.flip(frame, 1)  # image miroir analysée en petite taille
             t0 = time.perf_counter()
             try:
                 hands = tracker.process(frame, t, mirrored)

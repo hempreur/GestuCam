@@ -17,8 +17,8 @@ from ..app_context import AppContext
 from ..icons import icon
 from ..widgets import LabeledSlider, card, label
 
-CAM_RES = [(640, 480), (960, 540), (1280, 720), (1920, 1080)]
-OUT_RES = [(640, 360), (960, 540), (1280, 720), (1920, 1080)]
+CAM_RES = [(640, 480), (960, 540), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
+OUT_RES = [(640, 360), (960, 540), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
 FPS = [15, 24, 30, 60]
 PERF = [("quality", "Qualité maximale (PC puissant)"), ("balanced", "Équilibré (recommandé)"),
         ("eco", "Économie (PC modeste)")]
@@ -49,7 +49,7 @@ class SettingsPage(QWidget):
         f.addRow("Périphérique", self.cam)
         self.cres = QComboBox()
         for w, h in CAM_RES:
-            self.cres.addItem(f"{w} × {h}", f"{w}x{h}")
+            self.cres.addItem(f"{w} × {h}" + {2160: "  (4K)", 1440: "  (2K)", 1080: "  (Full HD)"}.get(h, ""), f"{w}x{h}")
         f.addRow("Résolution de capture", self.cres)
         self.cfps = QComboBox()
         for x in FPS:
@@ -65,8 +65,9 @@ class SettingsPage(QWidget):
         self.fourcc.addItem("Automatique", "auto")
         f.addRow("Format du flux", self.fourcc)
         l.addLayout(f)
-        l.addWidget(label("Astuce qualité : capturez en 1920×1080, la sortie 1280×720 sera nettement plus fine. "
-                          "Les réglages de lumière et de couleur sont dans l'écran « Image ».", "Small", wrap=True))
+        l.addWidget(label("Qualité : capturez à la résolution maximale de la webcam (jusqu'à 4K 60 i/s) ; en 4K le décodage "
+                          "est réparti sur plusieurs cœurs. Zoom, Teams et Meet n'utilisent pas plus que le 1080p : une "
+                          "capture 4K avec une sortie 1080p donne l'image la plus fine dans les visios.", "Small", wrap=True))
         self.mirror = QCheckBox("Image miroir (comme un reflet)")
         l.addWidget(self.mirror)
         r = QHBoxLayout()
@@ -86,7 +87,7 @@ class SettingsPage(QWidget):
         f = QFormLayout()
         self.ores = QComboBox()
         for w, h in OUT_RES:
-            self.ores.addItem(f"{w} × {h}", f"{w}x{h}")
+            self.ores.addItem(f"{w} × {h}" + {2160: "  (4K)", 1440: "  (2K)", 1080: "  (Full HD)"}.get(h, ""), f"{w}x{h}")
         f.addRow("Résolution de sortie", self.ores)
         self.ofps = QComboBox()
         for x in (24, 30, 60):
@@ -96,6 +97,12 @@ class SettingsPage(QWidget):
         for k, v in BACKENDS.items():
             self.backend.addItem(v, k)
         f.addRow("Pilote", self.backend)
+        self.vmax = QComboBox()
+        self.vmax.addItem("1080p max (recommandé pour les visios)", 1080)
+        self.vmax.addItem("720p max (connexion lente)", 720)
+        self.vmax.addItem("Identique à la sortie (jusqu'à 4K)", 0)
+        self.vmax.currentIndexChanged.connect(lambda _: ctx.set("virtual_camera.max_height", self.vmax.currentData()))
+        f.addRow("Taille envoyée", self.vmax)
         l.addLayout(f)
         self.vc_start = QCheckBox("Activer la caméra virtuelle au démarrage")
         l.addWidget(self.vc_start)
@@ -241,6 +248,7 @@ class SettingsPage(QWidget):
         sel(self.cfps, s.get("camera.fps"))
         sel(self.ores, f'{s.get("output.width")}x{s.get("output.height")}')
         sel(self.ofps, s.get("output.fps"))
+        sel(self.vmax, s.get("virtual_camera.max_height", 1080))
         sel(self.api, s.get("camera.api", "dshow"))
         sel(self.fourcc, s.get("camera.fourcc", "MJPG"))
         self._refresh_native()

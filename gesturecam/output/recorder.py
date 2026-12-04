@@ -39,6 +39,39 @@ def save_photo(frame: np.ndarray, folder: str | Path, fmt: str = "jpg") -> Path:
     return path
 
 
+_HW_ENCODERS = [
+    ("h264_nvenc", ["-preset", "p4", "-rc", "vbr", "-cq", "21", "-b:v", "0"]),  # NVIDIA
+    ("h264_qsv", ["-preset", "faster", "-global_quality", "21"]),  # Intel
+    ("h264_amf", ["-quality", "speed", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"]),  # AMD
+]
+_hw_lock = threading.Lock()
+_hw_choice: tuple[str, list[str]] | None | bool = False  # False = pas encore testé
+
+
+def hardware_encoder() -> tuple[str, list[str]] | None:
+    """Encodeur H.264 matériel disponible (carte graphique), testé une fois réellement."""
+    global _hw_choice
+    with _hw_lock:
+        if _hw_choice is not False:
+            return _hw_choice  # type: ignore[return-value]
+        exe = ffmpeg_exe()
+        _hw_choice = None
+        if exe:
+            flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0  # type: ignore[attr-defined]
+            for name, args in _HW_ENCODERS:
+                try:
+                    r = subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                        "color=black:s=320x240:d=0.2", "-c:v", name, *args, "-f", "null", "-"],
+                                       capture_output=True, timeout=8, creationflags=flags)
+                    if r.returncode == 0:
+                        _hw_choice = (name, args)
+                        log.info("Encodeur matériel : %s", name)
+                        break
+                except Exception:
+                    continue
+        return _hw_choice  # type: ignore[return-value]
+
+
 def ffmpeg_exe() -> str | None:
     try:
         import imageio_ffmpeg
@@ -59,6 +92,9 @@ class Recorder:
         self.t0 = 0.0
         self.error = ""
         self.dropped = 0
+        self.encoder = ""
+        # test des encodeurs matériels en arrière-plan (évite une attente au premier enregistrement)
+        threading.Thread(target=hardware_encoder, daemon=True).start()
 
     @property
     def elapsed(self) -> float:
@@ -107,13 +143,19 @@ class Recorder:
     def _open(self, path: Path, fmt: str, w: int, h: int, fps: int):
         exe = ffmpeg_exe()
         if exe:
+            big = w * h > 2_200_000 or fps > 40
+            x264 = ["-c:v", "libx264", "-preset", "ultrafast" if big else "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+            hw = hardware_encoder() if fmt in ("mp4", "mkv") else None
+            h264 = ["-c:v", hw[0], *hw[1], "-pix_fmt", "yuv420p"] if hw else x264
+            self.encoder = hw[0] if hw else ("libx264" if fmt in ("mp4", "mkv") else fmt)
             codec = {
-                "mp4": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
-                "mkv": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"],
+                "mp4": [*h264, "-movflags", "+faststart"],
+                "mkv": h264,
                 "webm": ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "33", "-row-mt", "1"],
                 "avi": ["-c:v", "mjpeg", "-q:v", "3"],
             }[fmt]
-            cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
+            # entrée en YUV 4:2:0 (conversion OpenCV) : deux fois moins de données dans le tuyau qu'en BGR
+            cmd = [exe, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}",
                    "-r", str(fps), "-i", "-", *codec, str(path)]
             flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0  # type: ignore[attr-defined]
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
@@ -140,9 +182,11 @@ class Recorder:
                 n = max(0, target - written)
                 if written == 0:
                     n = max(1, n)
-                for _ in range(min(n, self.fps)):  # rattrape au plus 1 s de retard
-                    self._emit(kind, obj, frame)
-                    written += 1
+                if n:
+                    yuv_frame = frame
+                    for _ in range(min(n, self.fps)):  # rattrape au plus 1 s de retard
+                        self._emit(kind, obj, yuv_frame)
+                        written += 1
                 last = frame
             # complète jusqu'à la durée réelle
             if last is not None:
@@ -169,6 +213,7 @@ class Recorder:
     @staticmethod
     def _emit(kind: str, obj, frame: np.ndarray) -> None:
         if kind == "ffmpeg":
-            obj.stdin.write(np.ascontiguousarray(frame).tobytes())
+            yuv = cv2.cvtColor(frame, cv2.COLOR_BGR2YUV_I420)
+            obj.stdin.write(memoryview(np.ascontiguousarray(yuv)).cast("B"))
         else:
             obj.write(frame)

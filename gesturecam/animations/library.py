@@ -43,12 +43,22 @@ BUILTIN: list[AnimationDef] = [
                  _cls(fx.HeartsEffect), 3.5, tuple(fx.HeartsEffect.default_colors)),
     AnimationDef("heart_rain", "Pluie de cœurs", "AMOUR", "Des cœurs tombent doucement en tournoyant.",
                  _cls(fx.HeartRainEffect), 4.0, tuple(fx.HeartRainEffect.default_colors)),
+    AnimationDef("mini_hearts", "Mini-cœurs", "AMOUR", "De petits cœurs s'échappent des doigts croisés.",
+                 _cls(fx.MiniHeartsEffect), 2.5, tuple(fx.MiniHeartsEffect.default_colors)),
+    AnimationDef("lovarose", "LOVAROSE", "AMOUR", "Coulées rose nacré qui dégoulinent, puis LOVAROSE en grand au centre.",
+                 _cls(fx.LovaroseEffect), 6.0, tuple(fx.LovaroseEffect.default_colors)),
     AnimationDef("fireworks", "Feux d'artifice", "FESTIF", "Fusées et gerbes 3D : sphères, anneaux, saules dorés.",
                  _cls(fx.FireworksEffect), 4.0, tuple(fx.FireworksEffect.default_colors)),
     AnimationDef("confetti", "Confettis", "FESTIF", "Canons à confettis et pluie de papiers qui se retournent en 3D.",
                  _cls(fx.ConfettiEffect), 3.5, tuple(fx.ConfettiEffect.default_colors)),
     AnimationDef("festive", "Grande fête", "FESTIF", "Explosion, confettis, ballons et étincelles réunis.",
                  fx.make_festive, 4.0, tuple(fx.ConfettiEffect.default_colors)),
+    AnimationDef("lasers", "Show laser", "FESTIF", "Faisceaux laser colorés qui balaient l'image.",
+                 _cls(fx.LasersEffect), 4.0, tuple(fx.LasersEffect.default_colors)),
+    AnimationDef("thumbs_up", "J'aime", "FUN", "Bulle « pouce levé » qui jaillit près de la main.",
+                 _cls(fx.ThumbsUpEffect), 2.4, tuple(fx.ThumbsUpEffect.default_colors)),
+    AnimationDef("thumbs_down", "Je n'aime pas", "FUN", "Bulle « pouce baissé ».",
+                 _cls(fx.ThumbsDownEffect), 2.4, tuple(fx.ThumbsDownEffect.default_colors)),
     AnimationDef("balloons", "Ballons", "FUN", "Ballons colorés qui s'élèvent avec leurs ficelles.",
                  _cls(fx.BalloonsEffect), 5.0, tuple(fx.BalloonsEffect.default_colors)),
     AnimationDef("bubbles", "Bulles", "FUN", "Bulles irisées qui montent et éclatent.",
@@ -67,6 +77,8 @@ BUILTIN: list[AnimationDef] = [
                  _cls(fx.PixelBurstEffect), 2.0, tuple(fx.PixelBurstEffect.default_colors)),
     AnimationDef("cinematic", "Ouverture cinéma", "CINÉMATIQUE", "Bandes cinéma, fuite de lumière et reflet anamorphique.",
                  _cls(fx.CinematicEffect), 5.0, tuple(fx.CinematicEffect.default_colors)),
+    AnimationDef("rain", "Averse", "CINÉMATIQUE", "Le ciel s'assombrit, la pluie tombe, un éclair au loin.",
+                 _cls(fx.RainEffect), 4.5, tuple(fx.RainEffect.default_colors)),
     AnimationDef("spotlight", "Projecteur", "CINÉMATIQUE", "Un projecteur isole le sujet, poussières en suspension.",
                  _cls(fx.SpotlightEffect), 4.0, tuple(fx.SpotlightEffect.default_colors)),
 ]
@@ -199,7 +211,7 @@ class AnimationEngine:
         for e in self.effects:
             if e.has_pre:
                 frame = e.pre(frame)
-        gs = 0.5
+        gs = min(0.5, 960.0 / W)  # la lueur est floue : inutile de la calculer en pleine 4K
         glow = np.zeros((int(H * gs), int(W * gs), 3), np.uint8)
         cv = fx.Canvas(frame, glow, gs, self.sprites, self.quality)
         for e in self.effects:
@@ -210,7 +222,7 @@ class AnimationEngine:
                 e.finished = True
         if cv.glow_used:
             if self.quality != "eco":
-                sigma = max(2.0, 7.0 * H / 720 * gs)
+                sigma = max(2.0, 7.0 * H / 720 * gs)  # même rendu quelle que soit la résolution
                 blur = cv2.GaussianBlur(glow, (0, 0), sigma)
                 glow = cv2.addWeighted(glow, 0.7, blur, 1.8, 0)
             up = cv2.resize(glow, (W, H), interpolation=cv2.INTER_LINEAR)

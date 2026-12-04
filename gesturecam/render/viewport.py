@@ -65,16 +65,28 @@ class Viewport:
         y0 = float(np.clip(self.cy * h - ch / 2, 0, h - ch))
         return x0, y0, cw, ch
 
-    def render(self, frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
+    def render(self, frame: np.ndarray, out_w: int, out_h: int, mirror: bool = False) -> np.ndarray:
+        """Recadre et redimensionne. mirror=True : le cadrage est exprimé dans l'image miroir, mais on
+        découpe l'image d'origine puis on ne retourne que le petit morceau (évite de retourner une 4K entière)."""
+        if mirror:
+            h, w = frame.shape[:2]
+            x0, y0, cw, ch = self.crop_rect(w, h, out_w, out_h)
+            mx0 = w - x0 - cw
+            out = self._render_rect(frame, mx0, y0, cw, ch, out_w, out_h)
+            return cv2.flip(out, 1)
         h, w = frame.shape[:2]
         x0, y0, cw, ch = self.crop_rect(w, h, out_w, out_h)
+        return self._render_rect(frame, x0, y0, cw, ch, out_w, out_h)
+
+    def _render_rect(self, frame: np.ndarray, x0: float, y0: float, cw: float, ch: float,
+                     out_w: int, out_h: int) -> np.ndarray:
         if abs(cw - out_w) < 1 and abs(ch - out_h) < 1 and x0 == int(x0) and y0 == int(y0):
             return frame[int(y0):int(y0) + out_h, int(x0):int(x0) + out_w].copy()
         sx, sy = out_w / cw, out_h / ch
         m = np.array([[sx, 0, -x0 * sx], [0, sy, -y0 * sy]], np.float32)
-        interp = cv2.INTER_LINEAR if sx >= 1 else cv2.INTER_AREA
+        interp = cv2.INTER_CUBIC if sx > 1.05 else (cv2.INTER_LINEAR if sx >= 1 else cv2.INTER_AREA)
         if interp == cv2.INTER_AREA:
-            sub = frame[int(y0):int(y0 + ch), int(x0):int(x0 + cw)]
+            sub = frame[int(round(y0)):int(round(y0 + ch)), int(round(x0)):int(round(x0 + cw))]
             return cv2.resize(sub, (out_w, out_h), interpolation=cv2.INTER_AREA)
         return cv2.warpAffine(frame, m, (out_w, out_h), flags=interp, borderMode=cv2.BORDER_REPLICATE)
 

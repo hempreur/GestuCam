@@ -15,7 +15,7 @@ from .paths import data_dir, default_photo_dir, default_video_dir, profiles_dir
 
 log = logging.getLogger(__name__)
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 
 def default_config() -> dict:
@@ -24,13 +24,13 @@ def default_config() -> dict:
         "camera": {"index": 0, "width": 1920, "height": 1080, "fps": 30, "mirror": True, "api": "dshow",
                    "fourcc": "MJPG"},
         "output": {"width": 1280, "height": 720, "fps": 30},
-        "virtual_camera": {"start_on_launch": False, "backend": "auto", "include_hud": False},
+        "virtual_camera": {"start_on_launch": False, "backend": "auto", "include_hud": False, "max_height": 1080},
         "tracking": {
             "enabled": True,
             "max_hands": 2,
-            "detection_confidence": 0.6,
-            "presence_confidence": 0.5,
-            "tracking_confidence": 0.5,
+            "detection_confidence": 0.5,
+            "presence_confidence": 0.4,
+            "tracking_confidence": 0.4,
             "process_width": 640,
             "smoothing": 0.5,
             "handedness": "right",  # main dominante : "right" ou "left"
@@ -107,6 +107,24 @@ def migrate(raw: dict) -> dict:
         hw["auto_exposure"] = True
         hw["autofocus"] = True
         raw["version"] = 2
+    if v < 3:
+        # détection à deux mains plus tolérante
+        tr = raw.setdefault("tracking", {})
+        if tr.get("detection_confidence", 0.6) >= 0.6:
+            tr["detection_confidence"] = 0.5
+        tr["presence_confidence"] = 0.4
+        if tr.get("tracking_confidence", 0.5) >= 0.5:
+            tr["tracking_confidence"] = 0.4
+        # réactions façon FaceTime
+        apple = {"THUMBS_UP": ("none", "thumbs_up"), "THUMBS_DOWN": ("none", "thumbs_down"),
+                 "TWO_THUMBS_UP": (None, "fireworks"), "TWO_V": (None, "confetti")}
+        b = raw.setdefault("gestures", {}).setdefault("bindings", {})
+        for gid, (action, anim) in apple.items():
+            if gid in b and isinstance(b[gid], dict):
+                if action is not None:
+                    b[gid]["action"] = action
+                b[gid]["animation"] = anim
+        raw["version"] = 3
     return raw
 
 

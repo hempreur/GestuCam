@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..tracking.hand_tracker import (
-    INDEX_MCP, INDEX_PIP, INDEX_TIP, MIDDLE_MCP, MIDDLE_PIP, MIDDLE_TIP, PINKY_MCP, PINKY_PIP,
+    INDEX_DIP, INDEX_MCP, INDEX_PIP, INDEX_TIP, MIDDLE_MCP, MIDDLE_PIP, MIDDLE_TIP, PINKY_MCP, PINKY_PIP,
     PINKY_TIP, RING_MCP, RING_PIP, RING_TIP, THUMB_IP, THUMB_MCP, THUMB_TIP, WRIST, Hand,
 )
 
@@ -63,6 +63,14 @@ def classify_hand(f: HandFeatures, pinch_threshold: float) -> str | None:
     n = sum(f.fingers)
     index_reach = np.linalg.norm(f.pts[INDEX_TIP] - f.pts[WRIST]) / f.palm
 
+    # mini-cœur (« finger heart ») : pouce croisé sur le milieu de l'index, bouts non joints,
+    # autres doigts repliés. Testé avant le pincement, où ce sont les BOUTS qui se touchent.
+    d_mid = min(np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_DIP]),
+                np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_PIP])) / f.palm
+    if (not mid and not ring and not pinky and d_mid < 0.38 and f.pinch_ratio > d_mid * 1.15
+            and f.pinch_ratio < 0.9 and index_reach > 0.95):
+        return "FINGER_HEART"
+
     # pincement / OK (l'index ne doit pas être replié dans la paume, sinon c'est un poing)
     if f.pinch_ratio < pinch_threshold and index_reach > 1.0:
         if mid and ring and pinky:
@@ -98,13 +106,17 @@ def classify_two_hands(a: HandFeatures, b: HandFeatures, ga: str | None, gb: str
     palm = (a.palm + b.palm) / 2
     d_index = np.linalg.norm(a.pts[INDEX_TIP] - b.pts[INDEX_TIP]) / palm
     d_thumb = np.linalg.norm(a.pts[THUMB_TIP] - b.pts[THUMB_TIP]) / palm
-    if d_index < 0.6 and d_thumb < 0.6:
+    if d_index < 0.9 and d_thumb < 0.9:
         index_y = (a.pts[INDEX_TIP, 1] + b.pts[INDEX_TIP, 1]) / 2
         thumb_y = (a.pts[THUMB_TIP, 1] + b.pts[THUMB_TIP, 1]) / 2
-        if index_y < thumb_y - 0.3 * palm:  # index en haut (lobes), pouces en bas (pointe)
+        if index_y < thumb_y - 0.25 * palm:  # index en haut (lobes), pouces en bas (pointe)
             return "TWO_HEART"
     if ga == "THUMBS_UP" and gb == "THUMBS_UP":
         return "TWO_THUMBS_UP"
+    if ga == "THUMBS_DOWN" and gb == "THUMBS_DOWN":
+        return "TWO_THUMBS_DOWN"
+    if ga == "ROCK" and gb == "ROCK":
+        return "TWO_ROCK"
     if ga == "V" and gb == "V":
         return "TWO_V"
     if ga == "FIST" and gb == "FIST":

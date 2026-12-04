@@ -34,7 +34,9 @@ Tout le traitement est local : aucune image ne quitte votre ordinateur.
 
 | Domaine | Détail |
 |---|---|
-| **Contrôle gestuel** | 13 gestes à une main, 2 balayages (gauche/droite), 5 gestes à deux mains, gestes personnalisés appris |
+| **Contrôle gestuel** | 14 gestes à une main (dont le mini-cœur pouce-index croisés), main agitée, 2 balayages, 7 gestes à deux mains, gestes personnalisés appris ; suivi multi-mains robuste (identifiants stables, tolérance aux pertes brèves) |
+| **Réactions façon FaceTime** | Cœurs, mini-cœurs, « J'aime » / « Je n'aime pas », feux d'artifice, averse, ballons, confettis, show laser — et l'effet spécial LOVAROSE |
+| **4K** | Capture et sortie jusqu'en 3840×2160 à 60 i/s : décodage MJPEG multi-cœurs, traitement en deux étages parallèles, encodage vidéo matériel (NVIDIA, Intel, AMD) |
 | **Zoom & cadrage** | Pincement = zoom avant, pouce-index écartés = zoom arrière, deux poings = zoom à deux mains, poing = saisir et déplacer, index = déplacer le cadrage, main ouverte maintenue = recentrer |
 | **Réglages par geste** | Mode réglage (cornes) : luminosité, contraste, saturation, exposition (matérielle si possible), mise au point (si la webcam le permet) |
 | **Animations** | 15 effets 2D/3D originaux en 7 catégories (AMOUR, FESTIF, FUN, MAGIC, GAMING, CINÉMATIQUE, PERSONNALISÉ), import de vos propres images PNG |
@@ -65,7 +67,7 @@ Tout le traitement est local : aucune image ne quitte votre ordinateur.
 
 Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** du dépôt et prenez la dernière version :
 
-- **`GestureCam-Setup-1.1.0.exe`** (recommandé) : installateur. Il installe aussi la webcam **GestureCam** dans Windows (autorisation administrateur demandée une fois) ;
+- **`GestureCam-Setup-1.2.0.exe`** (recommandé) : installateur. Il installe aussi la webcam **GestureCam** dans Windows (autorisation administrateur demandée une fois) ;
 - **`GestureCam-Windows-portable.zip`** : version portable, à décompresser puis lancer `GestureCam.exe` ; installez ensuite la webcam via **Paramètres → Installer la webcam GestureCam**.
 
 Ces fichiers sont construits automatiquement sur une machine Windows par GitHub Actions à chaque mise à jour (`.github/workflows/build-windows.yml`), après les tests et un autodiagnostic de l'exécutable. Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » car l'exécutable n'est pas signé : cliquez **Informations complémentaires → Exécuter quand même**.
@@ -93,7 +95,7 @@ launch.bat --minimized      :: démarre réduit dans la zone de notification
 
 ### Avec l'exécutable
 
-Si vous avez généré (ou reçu) `dist\GestureCam\`, lancez `GestureCam.exe`. Avec l'installateur `GestureCam-Setup-1.1.0.exe`, suivez simplement l'assistant.
+Si vous avez généré (ou reçu) `dist\GestureCam\`, lancez `GestureCam.exe`. Avec l'installateur `GestureCam-Setup-1.2.0.exe`, suivez simplement l'assistant.
 
 ---
 
@@ -113,14 +115,16 @@ Tous ces gestes se modifient dans l'écran **Gestes** (action, animation, durée
 
 | Geste | Action | Animation |
 |---|---|---|
-| ✋ Main ouverte (maintenue 1 s) | Réinitialiser le zoom | Onde lumineuse |
+| ✋ Main ouverte (immobile 1 s) | Réinitialiser le zoom | Onde lumineuse |
+| 👋 Main agitée (3 allers-retours) | — | **LOVAROSE** : coulées rose nacré puis le titre en grand |
+| 🫰 Mini-cœur (pouce croisé sur l'index) | — | Mini-cœurs |
 | ✊ Poing fermé | Saisir et déplacer l'image | — |
 | ☝ Index pointé | Déplacer le cadrage (joystick) | — |
 | ✌ Signe V | Prendre une photo | Ballons |
 | 🤟 Trois doigts | Paramètre de réglage suivant | — |
 | 🖐 Quatre doigts (pouce replié) | Effacer les animations | — |
-| 👍 Pouce levé | Activer/désactiver le filtre favori (configurable) | Feux d'artifice |
-| 👎 Pouce baissé (1,2 s) | Activer/désactiver les animations | — |
+| 👍 Pouce levé | — | Bulle « J'aime » |
+| 👎 Pouce baissé | — | Bulle « Je n'aime pas » |
 | 🤏 Pincement | Zoom avant progressif | — |
 | 🤙 Pouce-index écartés (L) | Zoom arrière progressif | — |
 | 🤘 Cornes | Mode réglage | Éclairs |
@@ -128,10 +132,16 @@ Tous ces gestes se modifient dans l'écran **Gestes** (action, animation, durée
 | 👌 OK | Afficher/masquer l'indicateur | — |
 | 👈 Balayage gauche / 👉 droite | Filtre précédent / suivant | — |
 | 🫶 Cœur à deux mains | — | Cœurs envolés |
-| 👍👍 Deux pouces levés | — | Confettis |
-| ✌✌ Deux signes V | — | Grande fête (confettis, ballons…) |
+| 👍👍 Deux pouces levés | — | Feux d'artifice |
+| 👎👎 Deux pouces baissés | — | Averse |
+| ✌✌ Deux signes V | — | Confettis |
+| 🤘🤘 Deux cornes | — | Show laser |
 | 🙌 Deux mains ouvertes très écartées | — | Explosion de lumière |
 | ✊✊ Deux poings | Zoom à deux mains (écarter = zoomer) | — |
+
+Ces associations reprennent l'esprit des réactions de FaceTime (dessins originaux, aucune ressource Apple). Les gestes déclencheurs doivent être tenus à peu près immobiles : on évite ainsi les déclenchements pendant qu'on bouge la main.
+
+**Deux mains** : chaque main reçoit un identifiant suivi d'image en image, sa latéralité (gauche/droite) est décidée par vote, sa forme est lissée sur plusieurs images, et une main perdue un court instant (mains qui se touchent pour le cœur) est conservée 0,2 s. Pour de meilleurs résultats : mains entières dans le champ, à 50 cm – 1,5 m de la caméra.
 
 **Mode réglage** (cornes 🤘) : un panneau s'affiche. Pincez et montez/descendez la main pour régler le paramètre ; faites « trois doigts » pour passer au suivant (luminosité → contraste → saturation → exposition → mise au point). Refaites les cornes pour sortir.
 
@@ -147,12 +157,12 @@ Tous ces gestes se modifient dans l'écran **Gestes** (action, animation, durée
 
 | Catégorie | Animations |
 |---|---|
-| AMOUR | Cœurs envolés, Pluie de cœurs |
-| FESTIF | Feux d'artifice (gerbes 3D : sphère, anneau, saule, double), Confettis (retournement 3D), Grande fête |
-| FUN | Ballons, Bulles |
+| AMOUR | Cœurs envolés, Pluie de cœurs, Mini-cœurs, LOVAROSE |
+| FESTIF | Feux d'artifice (gerbes 3D : sphère, anneau, saule, double), Confettis (retournement 3D), Grande fête, Show laser |
+| FUN | Ballons, Bulles, J'aime, Je n'aime pas |
 | MAGIC | Onde lumineuse (déformation réelle de l'image), Explosion de lumière, Étincelles magiques, Étoiles filantes |
 | GAMING | Éclairs, Level up (pixels rétro) |
-| CINÉMATIQUE | Ouverture cinéma (bandes, fuite de lumière, reflet anamorphique), Projecteur |
+| CINÉMATIQUE | Ouverture cinéma (bandes, fuite de lumière, reflet anamorphique), Projecteur, Averse |
 | PERSONNALISÉ | Vos images PNG importées (modes Envol, Pluie, Explosion) |
 
 Toutes les formes sont générées par le programme (aucune ressource Apple). Les animations partent de l'endroit où le geste est fait, se combinent entre elles et sont limitées par un budget de particules pour rester fluides.
@@ -230,7 +240,18 @@ Les captures contiennent les filtres et les animations, mais pas l'indicateur de
 
 ---
 
-## Performances
+## 4K et performances
+
+**4K 60 i/s** : **Paramètres → Caméra → 3840 × 2160 (4K)** et **60 i/s**, puis **Appliquer**. En 4K, GestureCam :
+
+- décode le flux MJPEG de la webcam sur plusieurs cœurs (indiqué « Décodage parallèle actif » sur l'Accueil) ;
+- traite chaque image en deux étages qui tournent en parallèle (cadrage + amélioration, puis animations + sorties) ;
+- passe automatiquement en **mode allégé** pour les traitements coûteux (débruitage temporel, clarté et netteté légères) quand la définition est très élevée ou que l'ordinateur ne suit pas ;
+- n'affiche à l'écran qu'un aperçu réduit, la sortie restant en pleine définition ;
+- enregistre avec l'encodeur de la carte graphique s'il existe (NVIDIA NVENC, Intel Quick Sync, AMD AMF).
+
+La fréquence réellement atteinte dépend du processeur ; elle est affichée en direct sur l'Accueil. Les logiciels de visio n'utilisant pas plus que le 1080p, la caméra virtuelle envoie par défaut au maximum du 1080p (**Paramètres → Taille envoyée** pour changer) : une capture 4K réduite en 1080p donne l'image la plus fine possible dans une visio.
+
 
 GestureCam sépare le travail en threads : **capture** (webcam), **reconnaissance** (MediaPipe, toujours sur la dernière image disponible), **rendu** (cadrage, filtres, animations, sorties), **caméra virtuelle** et **enregistrement**. L'interface n'est jamais bloquée et l'analyse des mains ne ralentit pas la vidéo.
 
@@ -255,7 +276,7 @@ build_exe.bat
 
 Résultat : `dist\GestureCam\GestureCam.exe` (dossier complet à distribuer, modèle de main inclus).
 
-Installateur (optionnel) : installez [Inno Setup 6](https://jrsoftware.org/isinfo.php), ouvrez `installer\gesturecam.iss` et compilez → `dist\GestureCam-Setup-1.1.0.exe`.
+Installateur (optionnel) : installez [Inno Setup 6](https://jrsoftware.org/isinfo.php), ouvrez `installer\gesturecam.iss` et compilez → `dist\GestureCam-Setup-1.2.0.exe`.
 
 Vérification : `GestureCam.exe --selftest` affiche un diagnostic (MediaPipe, modèle, pipeline, animations, photo, vidéo, pilote de caméra virtuelle).
 

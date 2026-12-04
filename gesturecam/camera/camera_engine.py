@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import queue
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -89,6 +91,10 @@ class CameraEngine:
         self.width, self.height, self.fps = 1920, 1080, 30
         self.api = "dshow"  # dshow | msmf (Windows)
         self.fourcc = "MJPG"  # MJPG | YUY2 | auto
+        self.parallel_decode = False  # décodage MJPG multi-cœurs (4K / 60 i/s)
+        self._pool: ThreadPoolExecutor | None = None
+        self._inflight = 0
+        self._decode_fail = 0
 
     # ---------------------------------------------------------------- public
     def start(self, source: int | str, width: int, height: int, fps: int, api: str = "dshow",
@@ -129,6 +135,38 @@ class CameraEngine:
                     return None
                 self._cond.wait(rem)
         return None
+
+    def _publish(self, frame: np.ndarray, seq: int, ts: float) -> None:
+        with self._cond:
+            if self._latest is None or seq > self._latest.seq:
+                self._latest = FrameItem(frame, seq, ts)
+                self._cond.notify_all()
+
+    def _decode_job(self, buf: np.ndarray, seq: int, ts: float) -> None:
+        try:
+            img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+            if img is not None:
+                self._publish(img, seq, ts)
+            else:
+                self._decode_fail += 1
+        finally:
+            with self._lock:
+                self._inflight -= 1
+
+    def _try_raw_mode(self, cap) -> bool:
+        """Demande à DirectShow les images JPEG brutes pour les décoder sur plusieurs cœurs."""
+        try:
+            if not cap.set(cv2.CAP_PROP_CONVERT_RGB, 0):
+                return False
+            ok, f = cap.read()
+            if ok and f is not None and (f.ndim == 1 or (f.ndim == 2 and min(f.shape) == 1)):
+                buf = f.reshape(-1)
+                if len(buf) > 2 and buf[0] == 0xFF and buf[1] == 0xD8:  # en-tête JPEG
+                    return True
+            cap.set(cv2.CAP_PROP_CONVERT_RGB, 1)
+        except Exception:
+            pass
+        return False
 
     def set_property(self, name: str, value: float | bool) -> None:
         """Réglage matériel (focus, autofocus, exposure, auto_exposure, settings_dialog)."""
@@ -262,7 +300,17 @@ class CameraEngine:
                     self._stop.wait(2.0)
                     continue
                 self.status.caps = self._probe_caps(cap)
-                self._emit("running", f"{self.status.caps.actual_width}×{self.status.caps.actual_height}")
+                raw = False
+                self._decode_fail = 0
+                big = self.width * self.height >= 2560 * 1440 or self.fps >= 50
+                if big and self.fourcc in ("MJPG", "auto") and self.is_dshow and self.status.caps.fourcc in ("MJPG", ""):
+                    raw = self._try_raw_mode(cap)
+                    if raw and self._pool is None:
+                        self._pool = ThreadPoolExecutor(max_workers=max(2, min(6, (os.cpu_count() or 4) - 2)),
+                                                        thread_name_prefix="MJPEGDecode")
+                self.parallel_decode = raw
+                mode = " · décodage parallèle" if raw else ""
+                self._emit("running", f"{self.status.caps.actual_width}×{self.status.caps.actual_height}{mode}")
                 failures = 0
             while not self._commands.empty():
                 try:
@@ -285,10 +333,21 @@ class CameraEngine:
             failures = 0
             if isinstance(self.source, str) and self.source != "test":
                 time.sleep(1.0 / max(1, self.fps))
-            with self._cond:
-                self._seq += 1
-                self._latest = FrameItem(frame, self._seq, time.perf_counter())
-                self._cond.notify_all()
+            self._seq += 1
+            if raw and (frame.ndim == 1 or (frame.ndim == 2 and min(frame.shape) == 1)):
+                workers = self._pool._max_workers if self._pool else 2  # type: ignore[union-attr]
+                with self._lock:
+                    busy = self._inflight >= workers * 2
+                    if not busy:
+                        self._inflight += 1
+                if not busy:  # sinon l'image est sautée : la latence reste faible
+                    self._pool.submit(self._decode_job, frame.reshape(-1).copy(), self._seq, time.perf_counter())  # type: ignore[union-attr]
+                if self._decode_fail > 10:  # format brut inattendu : retour au décodage normal
+                    log.warning("décodage parallèle désactivé")
+                    cap.set(cv2.CAP_PROP_CONVERT_RGB, 1)
+                    raw = self.parallel_decode = False
+            else:
+                self._publish(frame, self._seq, time.perf_counter())
             fps_n += 1
             now = time.perf_counter()
             if now - fps_t0 >= 1.0:

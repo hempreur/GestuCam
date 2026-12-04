@@ -1165,3 +1165,364 @@ class SpriteEffect(Effect):
 
     def particle_count(self) -> int:
         return len(self.parts)
+
+
+# ============================================================================ réactions façon FaceTime
+
+
+class MiniHeartsEffect(Effect):
+    """Mini-cœur (pouce-index croisés) : de petits cœurs brillants s'échappent des doigts."""
+
+    default_colors = ["#ff2d6f", "#ff5c8a", "#ff8fab", "#ff3b3b"]
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.parts = Particles(pos=2, vel=2, size=1, age=1, life=1, col=1, ph=1)
+        self.total = self.count(22)
+        self.emitted = 0
+
+    def update(self, dt: float) -> None:
+        r = self.rng
+        emit_t = min(1.6, self.duration * 0.5)
+        if self.emitted < self.total and self.t < emit_t:
+            n = min(self.total - self.emitted, int(self.total * dt / emit_t + r.random()))
+            if n:
+                ang = r.uniform(-2.3, -0.85, n)
+                sp = r.uniform(110, 230, n) * self.S
+                self.parts.add(pos=np.tile([self.ox, self.oy], (n, 1)) + r.normal(0, 6 * self.S, (n, 2)),
+                               vel=np.stack([np.cos(ang) * sp, np.sin(ang) * sp], 1),
+                               size=r.uniform(20, 46, n) * self.S, age=np.zeros(n), life=r.uniform(1.3, 2.2, n),
+                               col=self.rand_colors(n), ph=r.uniform(0, TAU, n))
+                self.emitted += n
+        P = self.parts
+        if len(P):
+            P["age"] += dt
+            P["vel"] *= math.exp(-1.2 * dt)
+            P["vel"][:, 1] -= 60 * self.S * dt
+            P["pos"] += P["vel"] * dt
+            P.keep(P["age"] < P["life"])
+        if self.emitted >= self.total and not len(P):
+            self.finished = True
+
+    def draw(self, cv: Canvas) -> None:
+        P = self.parts
+        if self.t < 0.3:
+            cv.glow_dot(self.ox, self.oy, 40 * self.S, self.color(0), 0.7 * (1 - self.t / 0.3))
+        for i in range(len(P)):
+            age, life = P["age"][i], P["life"][i]
+            pop = _ease_out_back(min(1.0, age / 0.25))
+            op = min(1.0, (life - age) / (life * 0.3))
+            size = int(P["size"][i] * pop)
+            if size < 4:
+                continue
+            col = self.color(int(P["col"][i]))
+            rgb, a = cv.sprites.get("heart", col, size)
+            blit(cv.frame, rgb, a, P["pos"][i, 0], P["pos"][i, 1], op, math.sin(age * 4 + P["ph"][i]) * 12)
+            cv.glow_dot(P["pos"][i, 0], P["pos"][i, 1], size * 0.4, col, 0.25 * op)
+
+    def particle_count(self) -> int:
+        return len(self.parts)
+
+
+class BubbleReactionEffect(Effect):
+    """Bulle de réaction (pouce levé / baissé) qui jaillit près de la main puis s'envole."""
+
+    emoji = "👍"
+    default_colors = ["#2f8cff"]
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        r = self.rng
+        self.bx = float(np.clip(self.ox - 120 * self.S, 0.12 * self.W, 0.88 * self.W))
+        self.by = float(np.clip(self.oy - 150 * self.S, 0.18 * self.H, 0.8 * self.H))
+        n = self.count(6)
+        self.minis = [{"t0": float(0.35 + i * 0.12), "dx": float(r.normal(0, 90 * self.S)), "sz": float(r.uniform(40, 70) * self.S),
+                       "vy": float(r.uniform(160, 260) * self.S), "ph": float(r.uniform(0, TAU))} for i in range(n)]
+        self.color_hex = (self.p.get("colors") or self.default_colors)[0]
+
+    def update(self, dt: float) -> None:
+        if self.t > max(2.2, self.duration):
+            self.finished = True
+
+    def draw(self, cv: Canvas) -> None:
+        from .qtrender import bubble_sprite
+
+        S, d = self.S, max(2.2, self.duration)
+        base = int(190 * S)
+        rgb, a = bubble_sprite(self.emoji, base, self.color_hex)
+        # bulle principale : apparition élastique, flottement, puis envol
+        if self.t < d - 0.45:
+            sc = _ease_out_back(min(1.0, self.t / 0.35))
+            op = 1.0
+            y = self.by - self.t * 25 * S
+        else:
+            u = (self.t - (d - 0.45)) / 0.45
+            sc = 1 + 0.3 * u
+            op = max(0.0, 1 - u)
+            y = self.by - self.t * 25 * S - u * 80 * S
+        if sc > 0.05:
+            w = max(8, int(base * sc))
+            rs = cv2.resize(rgb, (w, int(rgb.shape[0] * w / rgb.shape[1])), interpolation=cv2.INTER_LINEAR)
+            as_ = cv2.resize(a, (w, rs.shape[0]), interpolation=cv2.INTER_LINEAR)
+            blit(cv.frame, rs, as_, self.bx, y, op, math.sin(self.t * 3) * 4)
+            cv.glow_dot(self.bx, y, w * 0.45, hex_to_bgr(self.color_hex), 0.25 * op)
+        for m in self.minis:
+            tt = self.t - m["t0"]
+            if tt < 0 or tt > 1.6:
+                continue
+            w = max(8, int(m["sz"] * _ease_out_back(min(1.0, tt / 0.3))))
+            rs = cv2.resize(rgb, (w, int(rgb.shape[0] * w / rgb.shape[1])), interpolation=cv2.INTER_AREA)
+            as_ = cv2.resize(a, (w, rs.shape[0]), interpolation=cv2.INTER_AREA)
+            x = self.bx + m["dx"] + math.sin(tt * 4 + m["ph"]) * 15 * S
+            blit(cv.frame, rs, as_, x, self.by - 40 * S - tt * m["vy"], max(0.0, min(1.0, (1.6 - tt) / 0.4)))
+
+    def particle_count(self) -> int:
+        return 8
+
+
+class ThumbsUpEffect(BubbleReactionEffect):
+    emoji = "👍"
+    default_colors = ["#2f8cff"]
+
+
+class ThumbsDownEffect(BubbleReactionEffect):
+    emoji = "👎"
+    default_colors = ["#5b6b8c"]
+
+
+class RainEffect(Effect):
+    """Averse : ciel qui s'assombrit, pluie en biais, éclaboussures et un éclair lointain."""
+
+    default_colors = ["#cfe3ff"]
+    has_pre = True
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.drops = Particles(pos=2, vel=1, len=1, z=1)
+        self.splash = Particles(pos=2, age=1)
+        self.acc = 0.0
+        self.flash_t = float(self.rng.uniform(0.8, max(1.0, self.duration * 0.6)))
+        self.slant = 0.18
+
+    def _env(self) -> float:
+        return _ease_in_out(min(self.t / 0.8, 1.0, (self.duration + 1.0 - self.t) / 1.0))
+
+    def update(self, dt: float) -> None:
+        r = self.rng
+        if self.t < self.duration:
+            self.acc += dt * 520 * self.intensity * (self.W / 1280)
+            n = int(self.acc)
+            self.acc -= n
+            if n:
+                z = r.uniform(0.4, 1.0, n)
+                self.drops.add(pos=np.stack([r.uniform(-0.1, 1.1, n) * self.W, r.uniform(-60, 0, n)], 1),
+                               vel=r.uniform(1300, 1900, n) * self.S * z, len=r.uniform(18, 38, n) * self.S * z, z=z)
+        D = self.drops
+        if len(D):
+            D["pos"][:, 1] += D["vel"] * dt
+            D["pos"][:, 0] -= D["vel"] * self.slant * dt
+            land = (D["pos"][:, 1] > self.H * r.uniform(0.82, 1.0)) & (D["z"] > 0.75)
+            if land.any():
+                self.splash.add(pos=D["pos"][land], age=np.zeros(int(land.sum())))
+            D.keep((D["pos"][:, 1] < self.H + 40) & ~land)
+        Sp = self.splash
+        if len(Sp):
+            Sp["age"] += dt
+            Sp.keep(Sp["age"] < 0.25)
+        if self.t > self.duration + 1.0:
+            self.finished = True
+
+    def pre(self, frame: np.ndarray) -> np.ndarray:
+        e = self._env()
+        if e <= 0.01:
+            return frame
+        # assombrit et refroidit l'image, plus sombre en haut (nuages)
+        h = frame.shape[0]
+        grad = np.linspace(0.55, 0.85, h, dtype=np.float32)[:, None]
+        f = 1 - e * (1 - grad)
+        return (frame.astype(np.float32) * np.dstack([f * 1.02, f, f * 0.92])).clip(0, 255).astype(np.uint8)
+
+    def draw(self, cv: Canvas) -> None:
+        e = self._env()
+        D = self.drops
+        col = self.color(0)
+        for i in range(len(D)):
+            x, y = D["pos"][i]
+            ln = D["len"][i]
+            c = tuple(int(v * (0.55 + 0.45 * D["z"][i]) * e) for v in col)
+            cv2.line(cv.frame, (int(x), int(y)), (int(x + ln * self.slant), int(y - ln)), c, 1 if D["z"][i] < 0.8 else 2, cv2.LINE_AA)
+        Sp = self.splash
+        for i in range(len(Sp)):
+            k = Sp["age"][i] / 0.25
+            cv2.ellipse(cv.frame, (int(Sp["pos"][i, 0]), int(Sp["pos"][i, 1])), (int((4 + 14 * k) * self.S), int((1 + 4 * k) * self.S)),
+                        0, 180, 360, tuple(int(v * (1 - k)) for v in col), 1, cv2.LINE_AA)
+        if 0 < self.t - self.flash_t < 0.12:
+            cv.add_flash(0.22, (255, 240, 230))
+
+    def particle_count(self) -> int:
+        return len(self.drops) // 2
+
+
+class LasersEffect(Effect):
+    """Show laser : faisceaux colorés qui balaient l'image depuis les bords, ambiance de club."""
+
+    default_colors = ["#ff2bd6", "#2bf0ff", "#7cff4f", "#ffe14d", "#8a5cff"]
+    has_pre = True
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        r = self.rng
+        n = max(4, self.count(8))
+        self.beams = []
+        for i in range(n):
+            top = i % 2 == 0
+            x = (i + 0.5) / n * self.W
+            self.beams.append({"x": x, "y": -10.0 if top else self.H + 10.0, "base": math.pi / 2 if top else -math.pi / 2,
+                               "amp": float(r.uniform(0.35, 0.75)), "w": float(r.uniform(1.2, 2.6)),
+                               "ph": float(r.uniform(0, TAU)), "col": i})
+
+    def _env(self) -> float:
+        return _ease_in_out(min(self.t / 0.4, 1.0, (self.duration - self.t) / 0.5))
+
+    def update(self, dt: float) -> None:
+        if self.t > self.duration:
+            self.finished = True
+
+    def pre(self, frame: np.ndarray) -> np.ndarray:
+        e = self._env()
+        return cv2.convertScaleAbs(frame, alpha=1 - 0.4 * e) if e > 0.01 else frame
+
+    def draw(self, cv: Canvas) -> None:
+        e = self._env()
+        L = math.hypot(self.W, self.H) * 1.1
+        S = self.S
+        for b in self.beams:
+            ang = b["base"] + math.sin(self.t * b["w"] + b["ph"]) * b["amp"]
+            x1, y1 = b["x"] + math.cos(ang) * L, b["y"] + math.sin(ang) * L
+            col = self.color(b["col"])
+            strobe = 0.75 + 0.25 * math.sin(self.t * 18 + b["ph"])
+            cv.glow_line((b["x"], b["y"]), (x1, y1), col, 22 * S, 0.55 * e * strobe)
+            cv.glow_line((b["x"], b["y"]), (x1, y1), _lighten(col, 0.6), 6 * S, 0.9 * e * strobe)
+            cv2.line(cv.frame, (int(b["x"]), int(b["y"])), (int(x1), int(y1)), _lighten(col, 0.85), max(1, int(1.5 * S)), cv2.LINE_AA)
+            cv.glow_dot(b["x"], b["y"], 30 * S, col, 0.8 * e)
+
+    def particle_count(self) -> int:
+        return 30 * len(self.beams)
+
+
+# ============================================================================ effet spécial
+
+
+class LovaroseEffect(Effect):
+    """Coulées de liquide rose nacré qui éclaboussent et dégoulinent sur l'écran,
+    puis le titre LOVAROSE apparaît en grand au centre."""
+
+    default_colors = ["#ff6fae", "#ffd36e"]
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        r = self.rng
+        self.text = str(self.p.get("text") or "LOVAROSE")
+        self.duration = max(self.duration, 4.5)
+        self.ls = 0.5 if self.W <= 1920 else 960.0 / self.W  # résolution de la couche liquide
+        self.lw, self.lh = int(self.W * self.ls), int(self.H * self.ls)
+        self.mask = np.zeros((self.lh, self.lw), np.uint8)
+        n = self.count(7)
+        self.splats = [{"t0": float(i * 0.16 + r.uniform(0, 0.1)),
+                        "x": float(r.uniform(0.08, 0.92) * self.W), "y": float(r.uniform(0.04, 0.5) * self.H),
+                        "r": float(r.uniform(34, 70) * self.S), "done": False} for i in range(n)]
+        self.drips: list[dict] = []
+        self.text_t0 = min(2.4, self.duration * 0.45)
+
+    def _splat(self, sp: dict) -> None:
+        r, ls = self.rng, self.ls
+        cx, cy, rad = sp["x"] * ls, sp["y"] * ls, sp["r"] * ls
+        cv2.circle(self.mask, (int(cx), int(cy)), int(rad), 255, -1, cv2.LINE_AA)
+        for _ in range(int(r.integers(6, 11))):  # gouttelettes projetées
+            a = r.uniform(0, TAU)
+            d = rad * r.uniform(1.1, 2.4)
+            cv2.circle(self.mask, (int(cx + math.cos(a) * d), int(cy + math.sin(a) * d)), int(max(2, rad * r.uniform(0.08, 0.28))), 255, -1, cv2.LINE_AA)
+        for j in range(int(r.integers(1, 4))):  # coulées
+            off = r.uniform(-0.7, 0.7) * sp["r"]
+            self.drips.append({"x": sp["x"] + off, "y": sp["y"] + sp["r"] * 0.7, "w": float(r.uniform(9, 20) * self.S),
+                               "v": float(r.uniform(90, 230) * self.S), "stop": float(r.uniform(0.35, 0.95) * self.H)})
+
+    def update(self, dt: float) -> None:
+        for sp in self.splats:
+            if not sp["done"] and self.t >= sp["t0"]:
+                sp["done"] = True
+                self._splat(sp)
+        ls = self.ls
+        for d in self.drips:
+            if d["y"] >= d["stop"] or d["v"] < 5:
+                continue
+            ny = d["y"] + d["v"] * dt
+            d["v"] *= math.exp(-0.25 * dt) * (0.97 if self.rng.random() < 0.1 else 1.0)
+            d["w"] = max(3 * self.S, d["w"] * math.exp(-0.08 * dt))
+            cv2.line(self.mask, (int(d["x"] * ls), int(d["y"] * ls)), (int(d["x"] * ls), int(ny * ls)), 255,
+                     max(1, int(d["w"] * ls)), cv2.LINE_AA)
+            cv2.circle(self.mask, (int(d["x"] * ls), int(ny * ls)), max(1, int(d["w"] * 0.75 * ls)), 255, -1, cv2.LINE_AA)
+            d["y"] = ny
+        if self.t > self.duration:
+            self.finished = True
+
+    def draw(self, cv: Canvas) -> None:
+        S = self.S
+        # ---- couche liquide (alpha + reflets calculés depuis la forme)
+        fade = 1.0 if self.t < self.text_t0 + 0.4 else max(0.0, 1 - (self.t - self.text_t0 - 0.4) / 1.2)
+        if fade > 0.01 and self.mask.any():
+            soft = cv2.GaussianBlur(self.mask, (0, 0), max(1.0, 2.2 * S * self.ls))
+            sf = soft.astype(np.float32) / 255.0
+            gx = cv2.Sobel(sf, cv2.CV_32F, 1, 0, ksize=3)
+            gy = cv2.Sobel(sf, cv2.CV_32F, 0, 1, ksize=3)
+            spec = np.clip((gx + gy) * 1.1, 0, 1) ** 2.0 * 0.7  # lumière venant d'en haut à gauche
+            depth = np.clip(sf * 1.6, 0, 1)
+            alpha = cv2.resize(depth * 0.88 * fade, (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+            spec_u = cv2.resize(spec * fade, (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+            base = np.array(self.color(0), np.float32)
+            inner = cv2.resize(sf, (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+            # cœur du liquide plus clair et nacré, bords plus soutenus
+            col = base[None, None, :] * (0.78 + 0.32 * inner[..., None]) + 40 * inner[..., None]
+            f = cv.frame.astype(np.float32)
+            f = f * (1 - alpha[..., None]) + col * alpha[..., None]
+            f += spec_u[..., None] * 255.0
+            cv.frame[:] = np.clip(f, 0, 255).astype(np.uint8)
+        # ---- titre
+        tt = self.t - self.text_t0
+        if tt > 0:
+            from .qtrender import text_sprite
+
+            cols = tuple(self.p.get("colors") or self.default_colors)
+            h = int(self.H * 0.2 * self.size)
+            rgb, a = text_sprite(self.text, h, cols[:2] if len(cols) >= 2 else (cols[0], cols[0]))
+            maxw = int(self.W * 0.9)
+            if rgb.shape[1] > maxw:
+                k = maxw / rgb.shape[1]
+                rgb = cv2.resize(rgb, (maxw, int(rgb.shape[0] * k)), interpolation=cv2.INTER_AREA)
+                a = cv2.resize(a, (maxw, rgb.shape[0]), interpolation=cv2.INTER_AREA)
+            sc = _ease_out_back(min(1.0, tt / 0.55))
+            op = min(1.0, tt / 0.25, max(0.0, (self.duration - self.t) / 0.6))
+            if sc > 0.05:
+                w = max(8, int(rgb.shape[1] * sc))
+                hh = max(4, int(rgb.shape[0] * sc))
+                rs = cv2.resize(rgb, (w, hh), interpolation=cv2.INTER_LINEAR)
+                as_ = cv2.resize(a, (w, hh), interpolation=cv2.INTER_LINEAR)
+                # reflet qui balaie les lettres
+                gx = (tt * 0.9 % 1.6 - 0.3) * w
+                xs = np.arange(w, dtype=np.float32)[None, :] + np.arange(hh, dtype=np.float32)[:, None] * 0.5
+                glint = np.exp(-((xs - gx) / (0.06 * w)) ** 2)[..., None] * 140
+                rs = np.clip(rs.astype(np.float32) + glint * as_[..., None], 0, 255).astype(np.uint8)
+                g = cv.gs
+                cv2.ellipse(cv.glow, (int(self.W / 2 * g), int(self.H / 2 * g)), (int(w * 0.42 * g), int(hh * 0.35 * g)), 0, 0, 360,
+                            tuple(float(c) * 0.16 * op for c in self.color(0)), -1, cv2.LINE_AA)
+                cv.glow_used = True
+                blit(cv.frame, rs, as_, self.W / 2, self.H / 2, op)
+            if tt < 1.2:  # étincelles autour du titre
+                r = self.rng
+                for _ in range(6):
+                    x = self.W / 2 + r.normal(0, self.W * 0.22)
+                    y = self.H / 2 + r.normal(0, self.H * 0.1)
+                    cv.glow_dot(x, y, 5 * S, (255, 255, 255), r.uniform(0.4, 1.0) * (1 - tt / 1.2))
+
+    def particle_count(self) -> int:
+        return 120

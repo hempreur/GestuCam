@@ -248,6 +248,8 @@ class HomePage(QWidget):
             f"Sortie : {st.fps:.0f} i/s · Caméra : {st.camera_fps:.0f} i/s\n"
             f"Traitement : {st.frame_ms:.1f} ms · Latence : {st.latency_ms:.0f} ms\n"
             f"Animations : {st.anim_ms:.1f} ms · {st.particles} particules"
+            + ("\nDécodage parallèle actif" if st.decode_parallel else "")
+            + ("\nMode allégé (haute définition)" if st.fast else "")
         )
 
     def on_event(self, kind: str, data) -> None:
