@@ -53,38 +53,21 @@ class Header(QWidget):
     def __init__(self, win: "MainWindow"):
         super().__init__()
         self.win = win
-        self.setFixedHeight(122)
+        self.setFixedHeight(142)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(24, 10, 20, 8)
+        lay.setContentsMargins(18, 7, 20, 7)
         lay.setSpacing(12)
-        # emblème (objectif) + nom « GCamtools » + accroche, alignés et centrés verticalement
-        emb = QLabel()
-        pm = QPixmap(str(assets_dir() / "emblem.png"))
+        # logo GCamtools d'origine (caméra + main + nom), tel quel, en haut à gauche
+        logo = QLabel()
+        pm = QPixmap(str(assets_dir() / "logo.png"))
         if not pm.isNull():
-            emb.setPixmap(pm.scaled(QSize(94, 94), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        emb.setFixedSize(96, 96)
-        emb.setAlignment(Qt.AlignCenter)
-        lay.addWidget(emb, 0, Qt.AlignVCenter)
-        brand = QVBoxLayout()
-        brand.setSpacing(2)
-        brand.setContentsMargins(0, 0, 0, 0)
-        word = QLabel()
-        wp = QPixmap(str(assets_dir() / "wordmark.png"))
-        if not wp.isNull():
-            wp = wp.scaledToHeight(66, Qt.SmoothTransformation)
-            word.setPixmap(wp)
-            word.setFixedSize(wp.size())
+            pm = pm.scaledToHeight(128, Qt.SmoothTransformation)
+            logo.setPixmap(pm)
+            logo.setFixedSize(pm.size())
         else:
-            word.setText("GCamtools")
-            word.setObjectName("H1")
-        brand.addWidget(word)
-        tag = label("Caméra intelligente • Effets avancés • Contrôle par gestes", "Tagline")
-        # le « G » du logo commence après une petite marge lumineuse : on aligne l'accroche dessus
-        tag.setContentsMargins(int(wp.width() * 0.05) if not wp.isNull() else 0, 0, 0, 0)
-        brand.addWidget(tag)
-        bw = QWidget()
-        bw.setLayout(brand)
-        lay.addWidget(bw, 0, Qt.AlignVCenter)
+            logo.setText("GCamtools")
+            logo.setObjectName("H1")
+        lay.addWidget(logo, 0, Qt.AlignVCenter)
         lay.addStretch()
         self.toast = QLabel()
         self.toast.setStyleSheet("background: rgba(46,229,157,0.15); border: 1px solid rgba(46,229,157,0.7); "
@@ -205,7 +188,7 @@ class Sidebar(QWidget):
         card = QWidget()
         card.setObjectName("VCard")
         card.setAttribute(Qt.WA_StyledBackground, True)
-        card.setStyleSheet("QWidget#VCard { background: rgba(16,28,72,0.9); border: 1px solid rgba(110,130,255,0.55); "
+        card.setStyleSheet("QWidget#VCard { background: rgba(25,25,25,0.9); border: 1px solid rgba(110,130,255,0.55); "
                            "border-radius: 16px; }")
         cl = QVBoxLayout(card)
         cl.setContentsMargins(14, 12, 14, 14)
@@ -228,20 +211,7 @@ class Sidebar(QWidget):
         nl.addWidget(card)
         lay.addWidget(nav)
         lay.addStretch()
-        # logo + statut (à la place de l'illustration de la maquette)
-        brand = NeonPanel(margins=(14, 12, 14, 12))
-        logo = QLabel()
-        pm = QPixmap(str(assets_dir() / "logo.png"))
-        if not pm.isNull():
-            logo.setPixmap(pm.scaledToWidth(244, Qt.SmoothTransformation))
-        logo.setAlignment(Qt.AlignCenter)
-        brand.layout().addWidget(logo)
-        tag = QLabel("Révolutionnez votre webcam !")
-        tag.setAlignment(Qt.AlignCenter)
-        tag.setStyleSheet("font-size: 16px; color: white;")
-        tag.setWordWrap(True)
-        brand.layout().addWidget(tag)
-        lay.addWidget(brand)
+        # statut
         self.status = QLabel()
         self.status.setStyleSheet("font-size: 15px; padding-left: 10px;")
         lay.addWidget(self.status)

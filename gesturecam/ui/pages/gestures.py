@@ -266,7 +266,7 @@ class GesturesPage(QWidget):
             it = self.table.item(r, 0)
             if it:
                 on = g == gid
-                it.setBackground(QColor(124, 92, 255, 90) if on else QColor(0, 0, 0, 0))
+                it.setBackground(QColor(124, 92, 255, 90) if on else QColor(0,0,0, 0))
                 it.setForeground(QColor("#ffffff") if on else QColor("#e9ecf5"))
         self._current = gid
         if gid in self._rows and not force:

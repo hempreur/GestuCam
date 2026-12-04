@@ -30,7 +30,7 @@ class VideoView(QWidget):
         self.setMinimumSize(220, 124)
         # opaque : chaque nouvelle image ne redessine que ce widget, pas les panneaux néon derrière
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
-        self.bg = QColor(10, 18, 44)
+        self.bg = QColor(16,16,16)
 
     def set_image(self, img: QImage) -> None:
         img.setDevicePixelRatio(self.devicePixelRatioF())  # pixels réels de l'écran (affichage 125 %, 150 %…)
@@ -74,8 +74,8 @@ class VideoView(QWidget):
                 p.drawImage(target, self._img)
         else:
             g = QLinearGradient(target.topLeft(), target.bottomRight())
-            g.setColorAt(0, QColor("#141026"))
-            g.setColorAt(1, QColor("#0b1a24"))
+            g.setColorAt(0, QColor("#111111"))
+            g.setColorAt(1, QColor("#131313"))
             p.fillRect(target, g)
             p.setPen(QColor(theme.MUTED))
             p.drawText(target, Qt.AlignCenter, self.placeholder)
@@ -166,7 +166,7 @@ class ColorRow(QWidget):
             b = QPushButton()
             b.setFixedSize(26, 26)
             b.setToolTip("Clic : modifier — clic droit : retirer")
-            b.setStyleSheet(f"background:{c}; border-radius:13px; border:2px solid #2a3146; padding:0;")
+            b.setStyleSheet(f"background:{c}; border-radius:13px; border:2px solid #2a2a2a; padding:0;")
             b.clicked.connect(lambda _=False, i=i: self._edit(i))
             b.setContextMenuPolicy(Qt.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _p, i=i: self._remove(i))
@@ -214,7 +214,7 @@ class ProgressRing(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(4, 4, self.width() - 8, self.height() - 8)
-        p.setPen(QPen(QColor("#262d40"), 4))
+        p.setPen(QPen(QColor("#262626"), 4))
         p.drawEllipse(r)
         if self.value > 0:
             g = QLinearGradient(QPointF(0, 0), QPointF(self.width(), self.height()))

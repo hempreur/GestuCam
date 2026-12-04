@@ -38,8 +38,8 @@ def paint_neon_frame(p: QPainter, rect: QRectF, radius: float = 18, glow: bool =
             p.drawPath(_rounded(rect, radius))
     if fill:
         bg = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        bg.setColorAt(0, QColor(13, 26, 64, 235))
-        bg.setColorAt(1, QColor(8, 15, 40, 240))
+        bg.setColorAt(0, QColor(22,22,22, 235))
+        bg.setColorAt(1, QColor(13,13,13, 240))
         p.setPen(Qt.NoPen)
         p.setBrush(bg)
         p.drawPath(_rounded(rect, radius))
@@ -74,7 +74,7 @@ WINDOW_RADIUS = 22
 
 
 class Background(QWidget):
-    """Fond de la fenêtre : dégradé nuit, halos bleus et violets, traînées lumineuses, contour néon arrondi."""
+    """Fond de la fenêtre : noir, avec le contour néon arrondi."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -96,26 +96,7 @@ class Background(QWidget):
         pm = QPixmap(w, h)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing)
-        g = QLinearGradient(0, 0, w, h)
-        g.setColorAt(0, QColor("#071233"))
-        g.setColorAt(0.5, QColor("#050a1f"))
-        g.setColorAt(1, QColor("#0b0624"))
-        p.fillRect(0, 0, w, h, g)
-        for cx, cy, r, col in ((0.08, 0.02, 0.55, QColor(30, 90, 255, 80)), (0.55, -0.1, 0.5, QColor(40, 120, 255, 45)),
-                               (1.0, 1.0, 0.6, QColor(140, 60, 255, 70)), (0.0, 1.0, 0.45, QColor(30, 140, 255, 40))):
-            rg = QRadialGradient(QPointF(cx * w, cy * h), r * max(w, h))
-            rg.setColorAt(0, col)
-            rg.setColorAt(1, QColor(col.red(), col.green(), col.blue(), 0))
-            p.fillRect(0, 0, w, h, rg)
-        # traînées lumineuses
-        for k, (y0, y1, col) in enumerate(((0.05, 0.22, CYAN), (0.95, 0.75, VIOLET), (0.98, 0.9, CYAN))):
-            path = QPainterPath(QPointF(-0.05 * w, y0 * h))
-            path.cubicTo(QPointF(0.35 * w, (y0 + 0.1) * h), QPointF(0.65 * w, (y1 - 0.12) * h), QPointF(1.05 * w, y1 * h))
-            for width, a in ((22, 10), (8, 22), (2, 90)):
-                pen = QPen(QColor(col.red(), col.green(), col.blue(), a), width)
-                pen.setCapStyle(Qt.RoundCap)
-                p.setPen(pen)
-                p.drawPath(path)
+        p.fillRect(0, 0, w, h, QColor(0, 0, 0))  # fond noir pur
         # contour néon de la fenêtre (coins arrondis ; droit quand la fenêtre est agrandie)
         r = QRectF(1.5, 1.5, w - 3, h - 3)
         rad = WINDOW_RADIUS if self.rounded else 0
@@ -178,7 +159,7 @@ class ToggleSwitch(QAbstractButton):
             g.setColorAt(1, QColor(26, 209, 255, int(255 * on)))
             p.setBrush(g)
         else:
-            p.setBrush(QColor(28, 42, 80))
+            p.setBrush(QColor(36,36,36))
         p.setPen(QPen(QColor(120, 200, 255, 160) if on > 0.5 else QColor(50, 70, 120), 1))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         d = r.height() - 6
@@ -208,7 +189,7 @@ class RoundIcon(QWidget):
         r = QRectF(3, 3, self.width() - 6, self.height() - 6)
         rg = QRadialGradient(r.center(), r.width() / 2)
         rg.setColorAt(0, QColor(40, 90, 220, 230 if self.active else 150))
-        rg.setColorAt(1, QColor(12, 26, 70, 230))
+        rg.setColorAt(1, QColor(23,23,23, 230))
         p.setBrush(rg)
         p.setPen(QPen(QColor(120, 220, 255) if self.active else QColor(70, 140, 255, 200), 2 if self.active else 1.4))
         p.drawEllipse(r)
@@ -333,7 +314,7 @@ class Badge(QLabel):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setBrush(QColor(6, 12, 30, 200))
+        p.setBrush(QColor(10,10,10, 200))
         p.setPen(QPen(QColor(90, 150, 255, 150), 1))
         p.drawRoundedRect(r, 10, 10)
         if self.dot is not None:
@@ -384,7 +365,7 @@ class FilterCard(QWidget):
         path = _rounded(img, 9)
         p.setClipPath(path)
         if self.fid == "none" or self.pm is None:
-            p.fillRect(img, QColor(20, 40, 100))
+            p.fillRect(img, QColor(35,35,35))
         if self.pm is not None and self.fid != "none":
             p.drawPixmap(img.toRect(), self.pm)
         p.setClipping(False)

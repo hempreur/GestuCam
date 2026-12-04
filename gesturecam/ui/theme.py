@@ -1,12 +1,12 @@
-"""Direction artistique GCamtools : bleu nuit, néons cyan → violet, panneaux lumineux."""
+"""Direction artistique GCamtools : fond noir, néons cyan → violet, panneaux lumineux."""
 from __future__ import annotations
 
-BG = "#050a1c"
-PANEL = "#0b1430"
-PANEL2 = "#101b3d"
-BORDER = "#1d3a78"
+BG = "#000000"
+PANEL = "#0e0e10"
+PANEL2 = "#16161a"
+BORDER = "#2c2c36"
 TEXT = "#eef3ff"
-MUTED = "#8fa3cf"
+MUTED = "#a4a4b0"
 ACCENT = "#7b5cff"  # violet
 ACCENT2 = "#19c3ff"  # cyan
 BLUE = "#2f7bff"
@@ -57,19 +57,19 @@ QLabel#Tagline {{ color: #dbe6ff; font-size: 15px; }}
 
 /* ------------------------------------------------ cartes des écrans secondaires */
 QFrame#Card, QFrame#CardHi {{
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(14,26,62,0.92), stop:1 rgba(9,16,40,0.92));
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(23,23,23,0.92), stop:1 rgba(14,14,14,0.92));
     border: 1px solid rgba(60,140,255,0.45); border-radius: 18px;
 }}
 QFrame#CardHi {{ border: 1px solid rgba(140,110,255,0.75); }}
 
 /* ------------------------------------------------ boutons */
 QPushButton {{
-    background: rgba(20,36,82,0.85); border: 1px solid rgba(70,140,255,0.45); border-radius: 12px;
+    background: rgba(31,31,31,0.85); border: 1px solid rgba(70,140,255,0.45); border-radius: 12px;
     padding: 8px 16px; font-size: 14px;
 }}
 QPushButton:hover {{ border-color: #7fd4ff; background: rgba(32,60,130,0.9); }}
 QPushButton:pressed {{ background: rgba(40,80,170,0.95); }}
-QPushButton:disabled {{ color: #5a6a90; border-color: #1b2a50; }}
+QPushButton:disabled {{ color: #5a6a90; border-color: #242424; }}
 QPushButton#Primary {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563ff, stop:1 #1ab4ff);
     border: 1px solid #8fdcff; color: white;
@@ -80,11 +80,11 @@ QPushButton#Tag {{ border-radius: 14px; padding: 6px 14px; color: {MUTED}; font-
 QPushButton#Tag:checked {{ background: rgba(47,123,255,0.35); border: 1px solid #7fd4ff; color: white; }}
 QPushButton#Win {{
     min-width: 46px; max-width: 46px; min-height: 46px; max-height: 46px; padding: 0; border-radius: 12px;
-    background: rgba(16,28,66,0.85); border: 1px solid rgba(90,150,255,0.45);
+    background: rgba(24,24,24,0.85); border: 1px solid rgba(90,150,255,0.45);
 }}
 QPushButton#WinClose {{
     min-width: 46px; max-width: 46px; min-height: 46px; max-height: 46px; padding: 0; border-radius: 12px;
-    background: rgba(16,28,66,0.85); border: 1px solid rgba(255,80,140,0.6);
+    background: rgba(24,24,24,0.85); border: 1px solid rgba(255,80,140,0.6);
 }}
 QPushButton#WinClose:hover {{ background: rgba(255,59,92,0.55); }}
 QPushButton#Gear {{
@@ -94,13 +94,13 @@ QPushButton#Gear {{
 }}
 QPushButton#CamPill {{
     text-align: left; padding: 6px 18px; border-radius: 20px; min-height: 52px;
-    background: rgba(10,22,54,0.9); border: 1px solid rgba(80,170,255,0.55);
+    background: rgba(19,19,19,0.9); border: 1px solid rgba(80,170,255,0.55);
 }}
 QPushButton#Ghost {{ background: transparent; border: none; }}
 
 /* ------------------------------------------------ champs */
 QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {{
-    background: rgba(8,16,40,0.95); border: 1px solid rgba(70,140,255,0.45); border-radius: 10px;
+    background: rgba(14,14,14,0.95); border: 1px solid rgba(70,140,255,0.45); border-radius: 10px;
     padding: 6px 10px; min-height: 18px; selection-background-color: {BLUE};
 }}
 QComboBox:hover, QLineEdit:focus {{ border-color: #7fd4ff; }}
@@ -118,12 +118,12 @@ QSlider::handle:horizontal {{
     background: white; width: 18px; height: 18px; margin: -6px 0; border-radius: 9px; border: 3px solid #1a9cff;
 }}
 QCheckBox {{ spacing: 8px; }}
-QCheckBox::indicator {{ width: 38px; height: 20px; border-radius: 10px; background: #1c2a50; border: 1px solid {BORDER}; }}
+QCheckBox::indicator {{ width: 38px; height: 20px; border-radius: 10px; background: #242424; border: 1px solid {BORDER}; }}
 QCheckBox::indicator:checked {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563ff, stop:1 #1ad1ff); border: none;
 }}
 QCheckBox:disabled {{ color: #5a6a90; }}
-QCheckBox::indicator:disabled {{ background: #121a33; border: 1px dashed #24345e; }}
+QCheckBox::indicator:disabled {{ background: #161616; border: 1px dashed #2c2c2c; }}
 
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 4px; }}
@@ -132,14 +132,14 @@ QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px 4px;
 QScrollBar::handle:horizontal {{ background: rgba(80,120,220,0.5); border-radius: 4px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QTableWidget, QListWidget {{
-    background: rgba(8,16,40,0.85); border: 1px solid rgba(60,140,255,0.4); border-radius: 14px;
-    gridline-color: rgba(60,100,200,0.25); alternate-background-color: rgba(18,30,70,0.6);
+    background: rgba(14,14,14,0.85); border: 1px solid rgba(60,140,255,0.4); border-radius: 14px;
+    gridline-color: rgba(60,100,200,0.25); alternate-background-color: rgba(26,26,26,0.6);
 }}
 QTableWidget::item:selected, QListWidget::item:selected {{ background: rgba(47,123,255,0.35); }}
 QHeaderView::section {{
-    background: rgba(16,28,66,0.95); border: none; border-bottom: 1px solid {BORDER}; padding: 8px; color: {MUTED};
+    background: rgba(24,24,24,0.95); border: none; border-bottom: 1px solid {BORDER}; padding: 8px; color: {MUTED};
 }}
-QProgressBar {{ background: #1c2a50; border: none; border-radius: 4px; height: 8px; text-align: center; }}
+QProgressBar {{ background: #242424; border: none; border-radius: 4px; height: 8px; text-align: center; }}
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563ff, stop:1 #1ad1ff); border-radius: 4px; }}
 QMessageBox, QDialog, QProgressDialog, QInputDialog, QColorDialog, QFileDialog {{ background: {PANEL}; }}
 QMenu {{ background: {PANEL}; border: 1px solid {BORDER}; padding: 6px; }}

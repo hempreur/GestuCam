@@ -81,7 +81,7 @@ class RoundButton(QPushButton):
         r = QRectF(3, 3, self.width() - 6, self.height() - 6)
         if self.record:
             p.setPen(QColor(255, 255, 255, 230))
-            p.setBrush(QColor(8, 14, 34, 200))
+            p.setBrush(QColor(12,12,12, 200))
             p.drawEllipse(r)
             inner = r.adjusted(7, 7, -7, -7)
             p.setPen(Qt.NoPen)
@@ -93,7 +93,7 @@ class RoundButton(QPushButton):
                 p.drawEllipse(inner)
             return
         p.setPen(QColor(150, 190, 255, 190) if not self.active else QColor(90, 230, 160))
-        p.setBrush(QColor(8, 14, 34, 190) if not self.underMouse() else QColor(30, 60, 140, 220))
+        p.setBrush(QColor(12,12,12, 190) if not self.underMouse() else QColor(30, 60, 140, 220))
         p.drawEllipse(r)
         pm = icon_pixmap(self.ic, "#9dffcf" if self.active else "#ffffff", int(self.width() * 0.42))
         s = pm.deviceIndependentSize()
@@ -199,7 +199,7 @@ class HomePage(QWidget):
         self.sens_lbl = QLabel("70%")
         self.sens_lbl.setFixedWidth(64)
         self.sens_lbl.setAlignment(Qt.AlignCenter)
-        self.sens_lbl.setStyleSheet("background: rgba(8,16,40,0.95); border: 1px solid rgba(70,140,255,0.5); border-radius: 10px; padding: 6px;")
+        self.sens_lbl.setStyleSheet("background: rgba(14,14,14,0.95); border: 1px solid rgba(70,140,255,0.5); border-radius: 10px; padding: 6px;")
         sr.addWidget(self.sens_lbl)
         gl.addLayout(sr)
         adv = QPushButton(icon("settings", size=20), "   Paramètres avancés")
