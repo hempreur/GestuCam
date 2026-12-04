@@ -57,7 +57,16 @@ Tout le traitement est local : aucune image ne quitte votre ordinateur.
 
 ## Installation
 
-### Depuis les sources (recommandé pour commencer)
+### Le plus simple : télécharger la version Windows
+
+Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** du dépôt et prenez la dernière version :
+
+- **`GestureCam-Setup-1.0.0.exe`** : installateur (menu Démarrer, raccourci Bureau, désinstallation) ;
+- **`GestureCam-Windows-portable.zip`** : version portable, à décompresser puis lancer `GestureCam.exe`.
+
+Ces fichiers sont construits automatiquement sur une machine Windows par GitHub Actions à chaque mise à jour (`.github/workflows/build-windows.yml`), après les tests et un autodiagnostic de l'exécutable. Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » car l'exécutable n'est pas signé : cliquez **Informations complémentaires → Exécuter quand même**.
+
+### Depuis les sources
 
 1. Téléchargez le projet (bouton **Code → Download ZIP** sur GitHub) et décompressez-le, par exemple dans `C:\GestureCam`.
 2. Double-cliquez sur **`install.bat`**. Le script :

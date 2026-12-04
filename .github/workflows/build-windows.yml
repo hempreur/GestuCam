@@ -1,0 +1,89 @@
+name: Version Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      GESTURECAM_HOME: ${{ github.workspace }}\gchome
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Dépendances
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Modèle de main MediaPipe
+        run: python tools/download_model.py --assets
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Autodiagnostic (sources)
+        shell: pwsh
+        run: |
+          python main.py --selftest
+          # le seul échec toléré : pas de pilote de caméra virtuelle sur la machine de build
+          $log = Get-Content "$env:GESTURECAM_HOME\logs\gesturecam.log" -Raw
+          if ($log -notmatch "\[OK\]\s+Modèle de main") { throw "Modèle de main en échec" }
+          if ($log -notmatch "\[OK\]\s+Pipeline") { throw "Pipeline en échec" }
+          $global:LASTEXITCODE = 0
+
+      - name: Construction de GestureCam.exe
+        run: pyinstaller gesturecam.spec --noconfirm --clean
+
+      - name: Autodiagnostic (exécutable)
+        shell: pwsh
+        run: |
+          $env:GESTURECAM_HOME = "${{ github.workspace }}\gchome_exe"
+          $p = Start-Process -FilePath "dist\GestureCam\GestureCam.exe" -ArgumentList "--selftest" -Wait -PassThru
+          $log = Get-Content "$env:GESTURECAM_HOME\logs\gesturecam.log" -Raw
+          Write-Output $log
+          if ($log -notmatch "\[OK\]\s+MediaPipe") { throw "MediaPipe absent de l'exécutable" }
+          if ($log -notmatch "\[OK\]\s+Modèle de main") { throw "Modèle de main en échec dans l'exécutable" }
+          if ($log -notmatch "\[OK\]\s+Pipeline") { throw "Pipeline en échec dans l'exécutable" }
+          $global:LASTEXITCODE = 0
+
+      - name: Archive portable
+        shell: pwsh
+        run: Compress-Archive -Path dist\GestureCam -DestinationPath dist\GestureCam-Windows-portable.zip
+
+      - name: Installateur (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc installer\gesturecam.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GestureCam-Windows
+          path: |
+            dist/GestureCam-Setup-*.exe
+            dist/GestureCam-Windows-portable.zip
+
+      - name: Publication (Releases)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v1.0.0-build${{ github.run_number }}"
+          gh release create $tag dist/GestureCam-Setup-1.0.0.exe dist/GestureCam-Windows-portable.zip `
+            --title "GestureCam pour Windows (build ${{ github.run_number }})" `
+            --notes "Installateur : GestureCam-Setup-1.0.0.exe. Version portable : décompressez le .zip et lancez GestureCam.exe. Caméra virtuelle : voir README."
