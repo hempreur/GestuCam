@@ -1,0 +1,234 @@
+"""Paramètres persistants (JSON) et profils d'effets."""
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+from ..gestures.catalog import default_bindings
+from .paths import data_dir, default_photo_dir, default_video_dir, profiles_dir
+
+log = logging.getLogger(__name__)
+
+CONFIG_VERSION = 1
+
+
+def default_config() -> dict:
+    return {
+        "version": CONFIG_VERSION,
+        "camera": {"index": 0, "width": 1280, "height": 720, "fps": 30, "mirror": True},
+        "output": {"width": 1280, "height": 720, "fps": 30},
+        "virtual_camera": {"start_on_launch": False, "backend": "auto", "include_hud": False},
+        "tracking": {
+            "enabled": True,
+            "max_hands": 2,
+            "detection_confidence": 0.6,
+            "presence_confidence": 0.5,
+            "tracking_confidence": 0.5,
+            "process_width": 640,
+            "smoothing": 0.5,
+            "handedness": "right",  # main dominante : "right" ou "left"
+        },
+        "gestures": {
+            "sensitivity": 1.0,
+            "pinch_on": 0.30,
+            "pinch_off": 0.42,
+            "stable_time": 0.10,
+            "swipe_distance": 0.28,
+            "swipe_time": 0.35,
+            "spread_threshold": 0.45,
+            "show_landmarks": True,
+            "show_hud": True,
+            "bindings": default_bindings(),
+            "custom": [],  # gestes appris : {id, name, samples:[[63 floats]], threshold}
+        },
+        "viewport": {"max_zoom": 4.0, "zoom_speed": 1.0, "pan_speed": 1.0, "smoothing": 0.25},
+        "image": {
+            "brightness": 0.0,  # -100..100
+            "contrast": 0.0,  # -100..100
+            "saturation": 0.0,  # -100..100
+            "exposure": 0.0,  # -100..100 (logiciel si le matériel ne le permet pas)
+            "gamma": 1.0,
+            "sharpness": 0.0,  # 0..100
+            "filter": "none",
+            "filter_strength": 1.0,
+            "favorite_filter": "cinema",
+            "vignette": 0.0,  # 0..100
+            "grain": 0.0,
+            "bloom": 0.0,
+        },
+        "hardware": {"autofocus": True, "focus": 0.5, "auto_exposure": True, "exposure": 0.5},
+        "animations": {"enabled": True, "max_particles": 1500, "effects": {}, "custom": []},
+        "capture": {
+            "photo_dir": str(default_photo_dir()),
+            "video_dir": str(default_video_dir()),
+            "photo_format": "jpg",
+            "video_format": "mp4",
+            "video_scale": 1.0,
+            "video_fps": 30,
+            "photo_countdown": 0,
+        },
+        "performance": {"mode": "balanced"},  # quality | balanced | eco
+        "ui": {"autostart": False, "start_minimized": False, "last_page": 0, "confirm_quit": False},
+        "active_profile": "Par défaut",
+    }
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+class Settings:
+    """Paramètres thread-safe avec accès par chemin pointé ("camera.fps")."""
+
+    def __init__(self, path: Path | None = None):
+        self.path = path or (data_dir() / "settings.json")
+        self._lock = threading.RLock()
+        self.data = default_config()
+        self.revision = 0  # incrémenté à chaque modification (reconfiguration des moteurs)
+        self.load()
+
+    # ------------------------------------------------------------------ I/O
+    def load(self) -> None:
+        if not self.path.exists():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            with self._lock:
+                self.data = deep_merge(default_config(), raw)
+                # nouveaux gestes ajoutés dans une version ultérieure
+                for gid, b in default_bindings().items():
+                    self.data["gestures"]["bindings"].setdefault(gid, b)
+                self.revision += 1
+        except Exception:  # fichier corrompu : on repart des valeurs par défaut
+            log.exception("Paramètres illisibles, valeurs par défaut utilisées")
+            backup = self.path.with_suffix(".corrupt.json")
+            try:
+                self.path.replace(backup)
+            except OSError:
+                pass
+
+    def save(self) -> None:
+        with self._lock:
+            text = json.dumps(self.data, indent=2, ensure_ascii=False)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(self.path)
+
+    # ------------------------------------------------------------- accès
+    def get(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            node: Any = self.data
+            for part in key.split("."):
+                if not isinstance(node, dict) or part not in node:
+                    return default
+                node = node[part]
+            return node
+
+    def set(self, key: str, value: Any) -> None:
+        with self._lock:
+            parts = key.split(".")
+            node = self.data
+            for part in parts[:-1]:
+                node = node.setdefault(part, {})
+            node[parts[-1]] = value
+            self.revision += 1
+
+    def touch(self) -> None:
+        """Signale une modification faite directement dans un sous-dictionnaire."""
+        with self._lock:
+            self.revision += 1
+
+    def section(self, key: str) -> dict:
+        v = self.get(key)
+        return v if isinstance(v, dict) else {}
+
+    def reset(self) -> None:
+        with self._lock:
+            self.data = default_config()
+            self.revision += 1
+
+
+# ------------------------------------------------------------------ profils
+
+PROFILE_KEYS = ["gestures.bindings", "gestures.sensitivity", "animations", "image"]
+
+
+def _safe_name(name: str) -> str:
+    s = re.sub(r"[^\w\- ]", "_", name, flags=re.UNICODE).strip()
+    return s or "profil"
+
+
+class ProfileManager:
+    """Profils d'effets : associations de gestes, animations et réglages d'image."""
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def list(self) -> list[str]:
+        names = sorted(p.stem for p in profiles_dir().glob("*.json"))
+        if "Par défaut" not in names:
+            names.insert(0, "Par défaut")
+        return names
+
+    def _path(self, name: str) -> Path:
+        return profiles_dir() / f"{_safe_name(name)}.json"
+
+    def save(self, name: str) -> None:
+        payload = {k: self.settings.get(k) for k in PROFILE_KEYS}
+        payload["name"] = name
+        self._path(name).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        self.settings.set("active_profile", name)
+        self.settings.save()
+
+    def load(self, name: str) -> bool:
+        p = self._path(name)
+        if name == "Par défaut" and not p.exists():
+            d = default_config()
+            payload = {k: _get(d, k) for k in PROFILE_KEYS}
+        elif p.exists():
+            payload = json.loads(p.read_text(encoding="utf-8"))
+        else:
+            return False
+        for k in PROFILE_KEYS:
+            if k in payload:
+                cur = self.settings.get(k)
+                val = payload[k]
+                if isinstance(cur, dict) and isinstance(val, dict):
+                    val = deep_merge(cur if k != "gestures.bindings" else default_bindings(), val)
+                self.settings.set(k, val)
+        self.settings.set("active_profile", name)
+        self.settings.save()
+        return True
+
+    def delete(self, name: str) -> None:
+        p = self._path(name)
+        if p.exists():
+            p.unlink()
+
+    def export(self, name: str, dest: Path) -> None:
+        self.save(name)
+        dest.write_text(self._path(name).read_text(encoding="utf-8"), encoding="utf-8")
+
+    def import_file(self, src: Path) -> str:
+        payload = json.loads(src.read_text(encoding="utf-8"))
+        name = payload.get("name") or src.stem
+        self._path(name).write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        return name
+
+
+def _get(d: dict, key: str) -> Any:
+    node: Any = d
+    for p in key.split("."):
+        node = node[p]
+    return node

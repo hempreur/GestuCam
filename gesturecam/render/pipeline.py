@@ -1,0 +1,574 @@
+"""Pipeline vidéo : capture -> suivi -> gestes -> cadrage -> filtres -> animations -> sorties.
+
+Tourne dans son propre thread ; l'interface reçoit les images d'aperçu par callback et
+n'est jamais bloquée. La sortie (caméra virtuelle, enregistrement, photo) contient l'image
+finale avec zoom, filtres et animations.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import queue
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import cv2
+import numpy as np
+
+from ..animations.library import AnimationEngine
+from ..camera.camera_engine import CameraEngine, CameraStatus
+from ..core.config import Settings
+from ..filters.filters import FILTER_IDS, FILTER_NAMES, ImageProcessor
+from ..gestures.calibration import Calibrator
+from ..gestures.catalog import ACTION_BY_ID, ADJUST_PARAMS, gesture_label
+from ..gestures.engine import GestureEngine, GestureState, Trigger
+from ..gestures.learning import GestureRecorder
+from ..output.recorder import Recorder, save_photo
+from ..output.virtual_camera import VirtualCamera
+from ..tracking.hand_tracker import HandsResult, TrackerThread
+from .overlay import draw_hud, draw_landmarks
+from .viewport import Viewport
+
+log = logging.getLogger(__name__)
+
+PERF = {  # résolution d'analyse et qualité des animations selon le mode de performances
+    "quality": {"process_width": 960, "anim": "quality"},
+    "balanced": {"process_width": 640, "anim": "balanced"},
+    "eco": {"process_width": 480, "anim": "eco"},
+}
+
+
+@dataclass
+class Stats:
+    fps: float = 0.0
+    camera_fps: float = 0.0
+    infer_ms: float = 0.0
+    frame_ms: float = 0.0
+    anim_ms: float = 0.0
+    latency_ms: float = 0.0
+    particles: int = 0
+    hands: int = 0
+    gesture: str | None = None
+    gesture_label: str = ""
+    progress: float = 0.0
+    zoom: float = 1.0
+    recording: bool = False
+    rec_time: float = 0.0
+    vcam: bool = False
+    adjust: tuple | None = None
+    hand_labels: list = field(default_factory=list)
+
+
+class Pipeline:
+    def __init__(self, settings: Settings,
+                 on_frame: Callable[[np.ndarray, Stats], None] | None = None,
+                 on_event: Callable[[str, Any], None] | None = None):
+        self.settings = settings
+        self.on_frame = on_frame
+        self.on_event = on_event
+        self.camera = CameraEngine(on_status=self._camera_status)
+        self.tracker = TrackerThread(on_error=lambda e: self._event("tracker_error", e))
+        self.gestures = GestureEngine()
+        self.viewport = Viewport()
+        self.processor = ImageProcessor()
+        self.animations = AnimationEngine()
+        self.vcam = VirtualCamera(on_status=lambda ok, m: self._event("vcam", (ok, m)))
+        self.recorder = Recorder()
+        self.stats = Stats()
+        self._cmds: "queue.Queue[tuple[str, tuple]]" = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._rev = -1
+        self.adjust_mode = False
+        self.adjust_index = 0
+        self._message: tuple[str, float] | None = None
+        self._photo_at: float | None = None
+        self._photo_flash = 0.0
+        self._learning: GestureRecorder | None = None
+        self._calib: Calibrator | None = None
+        self._last_res_seq = -1
+        self._last_hw_push = 0.0
+        self.last_output: np.ndarray | None = None
+        self.last_source: np.ndarray | None = None
+        self.last_state = GestureState()
+        self.source_override: int | str | None = None
+
+    # ================================================================ cycle de vie
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._start_camera()
+        self.tracker.start()
+        if self.settings.get("virtual_camera.start_on_launch"):
+            self.set_virtual_camera(True)
+        self._thread = threading.Thread(target=self._run, name="PipelineThread", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=3.0)
+        self._thread = None
+        if self.recorder.recording:
+            self.recorder.stop()
+        self.vcam.stop()
+        self.tracker.stop()
+        self.camera.stop()
+
+    def _start_camera(self) -> None:
+        c = self.settings.section("camera")
+        src = self.source_override if self.source_override is not None else c.get("index", 0)
+        self.camera.start(src, int(c.get("width", 1280)), int(c.get("height", 720)), int(c.get("fps", 30)))
+
+    def restart_camera(self) -> None:
+        self._cmd("restart_camera")
+
+    # ================================================================ commandes UI (thread-safe)
+    def _cmd(self, name: str, *args) -> None:
+        self._cmds.put((name, args))
+
+    def take_photo(self) -> None:
+        self._cmd("action", "photo", None)
+
+    def toggle_record(self) -> None:
+        self._cmd("action", "toggle_record", None)
+
+    def reset_zoom(self) -> None:
+        self._cmd("action", "reset_zoom", None)
+
+    def set_zoom(self, z: float) -> None:
+        self._cmd("set_zoom", z)
+
+    def perform_action(self, action: str, param=None) -> None:
+        self._cmd("action", action, param)
+
+    def trigger_animation(self, anim_id: str, origin=(0.5, 0.55), overrides: dict | None = None) -> None:
+        self.animations.trigger(anim_id, origin, overrides)
+
+    def test_binding(self, gesture_id: str) -> None:
+        self._cmd("test_binding", gesture_id)
+
+    def start_learning(self, name: str) -> None:
+        self._cmd("start_learning", name)
+
+    def start_calibration(self) -> None:
+        self._cmd("start_calibration")
+
+    def set_virtual_camera(self, on: bool) -> None:
+        if on:
+            o = self.settings.section("output")
+            self.vcam.start(int(o.get("width", 1280)), int(o.get("height", 720)), int(o.get("fps", 30)),
+                            self.settings.get("virtual_camera.backend", "auto"))
+        else:
+            self.vcam.stop()
+
+    def apply_hardware(self) -> None:
+        hw = self.settings.section("hardware")
+        caps = self.camera.status.caps
+        if caps.autofocus:
+            self.camera.set_property("autofocus", bool(hw.get("autofocus", True)))
+        if caps.focus and not hw.get("autofocus", True):
+            self.camera.set_property("focus", float(hw.get("focus", 0.5)))
+        if caps.auto_exposure:
+            self.camera.set_property("auto_exposure", bool(hw.get("auto_exposure", True)))
+        if caps.exposure and not hw.get("auto_exposure", True):
+            self.camera.set_property("exposure", float(hw.get("exposure", 0.5)))
+
+    def open_driver_settings(self) -> None:
+        self.camera.set_property("settings_dialog", True)
+
+    # ================================================================ événements
+    def _event(self, kind: str, data: Any = None) -> None:
+        if self.on_event:
+            try:
+                self.on_event(kind, data)
+            except Exception:
+                log.exception("callback événement %s", kind)
+
+    def _camera_status(self, st: CameraStatus) -> None:
+        self._event("camera", st)
+        if st.state == "running":
+            self.apply_hardware()
+
+    def message(self, text: str, duration: float = 1.6) -> None:
+        self._message = (text, time.perf_counter() + duration)
+
+    # ================================================================ boucle principale
+    def _reconfigure(self) -> None:
+        s = self.settings
+        perf = PERF.get(s.get("performance.mode", "balanced"), PERF["balanced"])
+        tr = dict(s.section("tracking"))
+        tr["process_width"] = perf["process_width"]
+        self.tracker.configure({k: tr.get(k) for k in ("max_hands", "detection_confidence", "presence_confidence",
+                                                         "tracking_confidence", "smoothing", "process_width")})
+        self.gestures.configure(s.section("gestures"), tr.get("handedness", "right"))
+        vp = s.section("viewport")
+        self.viewport.max_zoom = float(vp.get("max_zoom", 4.0))
+        self.viewport.smoothing = float(vp.get("smoothing", 0.25))
+        self.animations.configure(s.section("animations"), perf["anim"])
+
+    def _run(self) -> None:
+        last_seq = 0
+        last_t = time.perf_counter()
+        fps_t0, fps_n = last_t, 0
+        while not self._stop.is_set():
+            self._process_commands()
+            if self.settings.revision != self._rev:
+                self._rev = self.settings.revision
+                self._reconfigure()
+            item = self.camera.wait_frame(last_seq, timeout=0.25)
+            if item is None:
+                continue
+            last_seq = item.seq
+            now = time.perf_counter()
+            dt = min(0.1, now - last_t)
+            last_t = now
+            try:
+                self._process_frame(item.frame, item.seq, item.timestamp, now, dt)
+            except Exception:
+                log.exception("erreur de traitement d'image")
+            fps_n += 1
+            if now - fps_t0 >= 1.0:
+                self.stats.fps = fps_n / (now - fps_t0)
+                self.stats.camera_fps = self.camera.status.fps
+                fps_t0, fps_n = now, 0
+
+    def _process_commands(self) -> None:
+        while True:
+            try:
+                name, args = self._cmds.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                if name == "action":
+                    self._do_action(args[0], args[1], (0.5, 0.5))
+                elif name == "set_zoom":
+                    self.viewport.set_zoom(float(args[0]))
+                elif name == "restart_camera":
+                    self._start_camera()
+                elif name == "test_binding":
+                    b = self.settings.get("gestures.bindings", {}).get(args[0])
+                    if b:
+                        self._fire(Trigger(args[0], b.get("action", "none"), b.get("animation"), b.get("param"), (0.5, 0.55)), test=True)
+                elif name == "start_learning":
+                    self._learning = GestureRecorder(args[0])
+                elif name == "start_calibration":
+                    self._calib = Calibrator()
+            except Exception:
+                log.exception("commande %s", name)
+
+    # ------------------------------------------------------------------------------
+    def _process_frame(self, frame: np.ndarray, seq: int, cap_ts: float, now: float, dt: float) -> None:
+        s = self.settings
+        t0 = time.perf_counter()
+        mirror = bool(s.get("camera.mirror", True))
+        if mirror:
+            frame = cv2.flip(frame, 1)
+        self.last_source = frame
+        h, w = frame.shape[:2]
+        ow, oh = int(s.get("output.width", 1280)), int(s.get("output.height", 720))
+
+        # --- suivi des mains (asynchrone) et gestes
+        tracking = bool(s.get("tracking.enabled", True))
+        if tracking:
+            self.tracker.submit(frame, seq, now, mirror)
+            res = self.tracker.result()
+        else:
+            res = HandsResult()
+        if res.seq != self._last_res_seq:
+            self._last_res_seq = res.seq
+            state = self.gestures.update(res, now, self.adjust_mode)
+            self.last_state = state
+            for tr in state.triggers:
+                self._fire(tr)
+            for c in state.continuous:
+                self._continuous(c.action, c.data, state.dt)
+            if self._learning:
+                self._learning.feed(res)
+            if self._calib:
+                self._calib.feed(res)
+        state = self.last_state
+        if not tracking:
+            state = GestureState()
+
+        # --- cadrage
+        self.viewport.update(dt)
+        out = self.viewport.render(frame, ow, oh)
+
+        # --- réglages et filtres
+        img = s.section("image")
+        sw_exposure = not self.camera.status.caps.exposure
+        out = self.processor.adjust(out, img, sw_exposure)
+        out = self.processor.apply_filter(out, img.get("filter", "none"), float(img.get("filter_strength", 1.0)))
+        out = self.processor.post(out, img)
+
+        # --- animations
+        out = self.animations.render(out, dt)
+
+        # --- photo différée (compte à rebours)
+        if self._photo_at is not None and now >= self._photo_at:
+            self._photo_at = None
+            self._save_photo(out)
+
+        # --- HUD
+        info = self._hud_info(state, now)
+        show_hud = bool(s.get("gestures.show_hud", True))
+        include_hud = bool(s.get("virtual_camera.include_hud", False))
+        if include_hud and show_hud:
+            draw_hud(out, info)
+
+        # --- sorties
+        self.last_output = out
+        self.vcam.send(out)
+        self.recorder.write(out)
+
+        # --- aperçu
+        if self.on_frame:
+            preview = out.copy() if not include_hud else out
+            if s.get("gestures.show_landmarks", True) and state.hands:
+                pts = []
+                for hnd in state.hands:
+                    p = np.array([self.viewport.map_point(x, y, w, h, ow, oh) for x, y in hnd.landmarks[:, :2]], np.float32)
+                    p[:, 0] *= ow
+                    p[:, 1] *= oh
+                    pts.append(p)
+                draw_landmarks(preview, pts, state.hand_labels)
+            if show_hud and not include_hud:
+                draw_hud(preview, info)
+            elif info.get("big"):
+                draw_hud(preview, {"big": info["big"]})
+            if self._photo_flash > 0:
+                self._photo_flash = max(0.0, self._photo_flash - dt * 3)
+            st = self.stats
+            st.frame_ms = (time.perf_counter() - t0) * 1000
+            st.latency_ms = (time.perf_counter() - cap_ts) * 1000
+            st.infer_ms = res.infer_ms
+            st.anim_ms = self.animations.last_ms
+            st.particles = self.animations.particle_count()
+            st.hands = len(state.hands)
+            st.gesture = state.label
+            st.gesture_label = gesture_label(state.label, s.get("gestures.custom", [])) if state.label else ""
+            st.progress = state.progress
+            st.hand_labels = list(state.hand_labels)
+            st.zoom = self.viewport.zoom
+            st.recording = self.recorder.recording
+            st.rec_time = self.recorder.elapsed
+            st.vcam = self.vcam.running
+            st.adjust = info.get("adjust")
+            self.on_frame(preview, st)
+
+        # --- fin d'apprentissage / calibration
+        self._check_learning_and_calibration()
+
+    def _hud_info(self, state: GestureState, now: float) -> dict:
+        s = self.settings
+        info: dict = {
+            "label": gesture_label(state.label, s.get("gestures.custom", [])) if state.label else None,
+            "progress": state.progress,
+            "zoom": self.viewport.zoom,
+            "recording": self.recorder.recording,
+            "rec_time": self.recorder.elapsed,
+            "photo_flash": self._photo_flash,
+        }
+        if self.adjust_mode:
+            key, name = ADJUST_PARAMS[self.adjust_index]
+            info["adjust"] = (name, *self._adjust_value(key))
+        if self._message and now < self._message[1]:
+            info["message"] = self._message[0]
+        if self._photo_at is not None:
+            info["big"] = (f"Photo dans {math.ceil(self._photo_at - now)}", "", None)
+        if self._learning:
+            L = self._learning
+            ph = L.phase
+            if ph == "countdown":
+                info["big"] = (f"Préparez le geste : {math.ceil(L.remaining())}", L.name, None)
+            elif ph == "recording":
+                info["big"] = ("Enregistrement du geste…", f"{len(L.samples)} échantillons", 1 - L.remaining() / L.duration)
+        if self._calib and not self._calib.finished:
+            info["big"] = ("Calibration", self._calib.instruction, self._calib.progress())
+        return info
+
+    def _check_learning_and_calibration(self) -> None:
+        if self._learning and self._learning.phase == "done":
+            L, self._learning = self._learning, None
+            entry = L.build()
+            if entry is None:
+                self._event("learning_done", None)
+                self.message("Geste non enregistré : main non visible")
+            else:
+                customs = list(self.settings.get("gestures.custom", []))
+                customs.append(entry)
+                self.settings.set("gestures.custom", customs)
+                bindings = dict(self.settings.get("gestures.bindings", {}))
+                bindings["custom:" + entry["id"]] = {"action": "none", "animation": "sparkles", "hold": 0.5,
+                                                     "cooldown": 2.0, "enabled": True, "param": None}
+                self.settings.set("gestures.bindings", bindings)
+                self.settings.save()
+                self.message(f"Geste « {entry['name']} » appris")
+                self._event("learning_done", entry)
+        if self._calib and self._calib.finished:
+            C, self._calib = self._calib, None
+            r = C.result()
+            if r:
+                self.settings.set("gestures.pinch_on", r["pinch_on"])
+                self.settings.set("gestures.pinch_off", r["pinch_off"])
+                self.settings.save()
+                self.message("Calibration réussie")
+            else:
+                self.message("Calibration incomplète, réessayez")
+            self._event("calibration_done", r)
+
+    # ================================================================ actions
+    def _fire(self, tr: Trigger, test: bool = False) -> None:
+        ow, oh = int(self.settings.get("output.width", 1280)), int(self.settings.get("output.height", 720))
+        src = self.last_source
+        if src is not None and not test:
+            h, w = src.shape[:2]
+            pos = self.viewport.map_point(tr.pos[0], tr.pos[1], w, h, ow, oh)
+        else:
+            pos = tr.pos
+        if tr.animation and self.settings.get("animations.enabled", True):
+            self.animations.trigger(tr.animation, pos)
+        if tr.action and tr.action != "none":
+            self._do_action(tr.action, tr.param, pos)
+        self._event("gesture", tr)
+
+    def _do_action(self, action: str, param, pos) -> None:
+        s = self.settings
+        adef = ACTION_BY_ID.get(action)
+        if adef is None or adef.continuous:
+            return
+        if action == "photo":
+            cd = int(s.get("capture.photo_countdown", 0))
+            self._photo_at = time.perf_counter() + cd
+        elif action == "toggle_record":
+            if self.recorder.recording:
+                path = self.recorder.stop()
+                self.message("Enregistrement terminé")
+                self._event("record", (False, path, self.recorder.error))
+            else:
+                c = s.section("capture")
+                o = s.section("output")
+                sc = float(c.get("video_scale", 1.0))
+                try:
+                    path = self.recorder.start(c.get("video_dir"), c.get("video_format", "mp4"),
+                                               int(o.get("width", 1280) * sc), int(o.get("height", 720) * sc),
+                                               int(c.get("video_fps", 30)))
+                    self.message("Enregistrement démarré")
+                    self._event("record", (True, path, ""))
+                except Exception as e:
+                    log.exception("démarrage enregistrement")
+                    self.message("Enregistrement impossible")
+                    self._event("record", (False, None, str(e)))
+        elif action == "reset_zoom":
+            self.viewport.reset()
+        elif action in ("next_filter", "prev_filter"):
+            cur = s.get("image.filter", "none")
+            i = FILTER_IDS.index(cur) if cur in FILTER_IDS else 0
+            i = (i + (1 if action == "next_filter" else -1)) % len(FILTER_IDS)
+            s.set("image.filter", FILTER_IDS[i])
+            self.message(f"Filtre : {FILTER_NAMES[FILTER_IDS[i]]}")
+            self._event("settings_changed", "image")
+        elif action == "toggle_favorite_filter":
+            fav = param or s.get("image.favorite_filter", "cinema")
+            new = "none" if s.get("image.filter") == fav else fav
+            s.set("image.filter", new)
+            self.message(f"Filtre : {FILTER_NAMES.get(new, new)}")
+            self._event("settings_changed", "image")
+        elif action == "toggle_effects":
+            on = not s.get("animations.enabled", True)
+            s.set("animations.enabled", on)
+            if not on:
+                self.animations.clear()
+            self.message("Animations activées" if on else "Animations désactivées")
+            self._event("settings_changed", "animations")
+        elif action == "clear_animations":
+            self.animations.clear()
+        elif action == "toggle_adjust_mode":
+            self.adjust_mode = not self.adjust_mode
+            self.message("Mode réglage" if self.adjust_mode else "Mode réglage terminé")
+        elif action == "cycle_adjust_param":
+            if not self.adjust_mode:
+                self.adjust_mode = True
+            else:
+                self.adjust_index = (self.adjust_index + 1) % len(ADJUST_PARAMS)
+        elif action == "toggle_hud":
+            s.set("gestures.show_hud", not s.get("gestures.show_hud", True))
+            self._event("settings_changed", "gestures")
+        elif action == "toggle_mirror":
+            s.set("camera.mirror", not s.get("camera.mirror", True))
+            self._event("settings_changed", "camera")
+        elif action == "toggle_virtual_camera":
+            self.set_virtual_camera(not self.vcam.running)
+        elif action == "toggle_vignette":
+            s.set("image.vignette", 0.0 if s.get("image.vignette", 0) > 0 else 55.0)
+            self._event("settings_changed", "image")
+        elif action == "toggle_bloom":
+            s.set("image.bloom", 0.0 if s.get("image.bloom", 0) > 0 else 45.0)
+            self._event("settings_changed", "image")
+
+    def _save_photo(self, frame: np.ndarray) -> None:
+        c = self.settings.section("capture")
+        try:
+            path = save_photo(frame, c.get("photo_dir"), c.get("photo_format", "jpg"))
+            self._photo_flash = 0.8
+            self.message("Photo enregistrée")
+            self._event("photo", path)
+        except Exception as e:
+            log.exception("photo")
+            self.message("Échec de la photo")
+            self._event("error", f"Photo impossible : {e}")
+
+    # ---------------------------------------------------------------- réglages continus
+    def _adjust_value(self, key: str) -> tuple[float, tuple[float, float]]:
+        caps = self.camera.status.caps
+        if key == "focus":
+            return float(self.settings.get("hardware.focus", 0.5)), (0.0, 1.0)
+        if key == "exposure" and caps.exposure:
+            return float(self.settings.get("hardware.exposure", 0.5)), (0.0, 1.0)
+        return float(self.settings.get(f"image.{key}", 0.0)), (-100.0, 100.0)
+
+    def _continuous(self, action: str, data: dict, dt: float) -> None:
+        s = self.settings
+        zs = float(s.get("viewport.zoom_speed", 1.0))
+        ps = float(s.get("viewport.pan_speed", 1.0))
+        if action == "zoom_in":
+            self.viewport.zoom_by(math.exp(0.9 * zs * dt))
+        elif action == "zoom_out":
+            self.viewport.zoom_by(math.exp(-0.9 * zs * dt))
+        elif action == "grab_pan":
+            self.viewport.pan_by(-data["dx"] * ps, -data["dy"] * ps)
+        elif action == "follow_pan":
+            self.viewport.pan_by(data["vx"] * 2.5 * ps * dt, data["vy"] * 2.5 * ps * dt)
+        elif action == "two_hand_zoom":
+            self.viewport.zoom_by(float(data["ratio"]) ** (1.4 * zs))
+        elif action == "adjust_value":
+            key, name = ADJUST_PARAMS[self.adjust_index]
+            caps = self.camera.status.caps
+            val, (lo, hi) = self._adjust_value(key)
+            dy = float(data["dy"])
+            if key == "focus":
+                if not caps.focus:
+                    self.message("Mise au point non prise en charge par cette caméra", 1.0)
+                    return
+                val = float(np.clip(val + dy * 2.5, 0, 1))
+                s.set("hardware.autofocus", False)
+                s.set("hardware.focus", val)
+                self._push_hw("focus", val)
+            elif key == "exposure" and caps.exposure:
+                val = float(np.clip(val + dy * 2.5, 0, 1))
+                s.set("hardware.auto_exposure", False)
+                s.set("hardware.exposure", val)
+                self._push_hw("exposure", val)
+            else:
+                s.set(f"image.{key}", float(np.clip(val + dy * 250, lo, hi)))
+            self._event("settings_changed", "adjust")
+
+    def _push_hw(self, name: str, value: float) -> None:
+        now = time.perf_counter()
+        if now - self._last_hw_push > 0.08:
+            self._last_hw_push = now
+            self.camera.set_property(name, value)
