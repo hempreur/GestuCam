@@ -36,9 +36,9 @@ from .viewport import Viewport
 log = logging.getLogger(__name__)
 
 PERF = {  # résolution d'analyse et qualité des animations selon le mode de performances
-    "quality": {"process_width": 1120, "anim": "quality"},
-    "balanced": {"process_width": 800, "anim": "balanced"},
-    "eco": {"process_width": 512, "anim": "eco"},
+    "quality": {"process_width": 960, "anim": "quality"},
+    "balanced": {"process_width": 640, "anim": "balanced"},
+    "eco": {"process_width": 480, "anim": "eco"},
 }
 
 
@@ -105,6 +105,7 @@ class Pipeline:
         self._rthread: threading.Thread | None = None
         self._a_ms = 0.0
         self._overload = 0
+        self.preview_size = (1600, 900)  # taille de l'aperçu à l'écran (mise à jour par l'interface)
 
     # ================================================================ cycle de vie
     def start(self) -> None:
@@ -443,11 +444,11 @@ class Pipeline:
 
         # --- aperçu : réduit pour l'interface (inutile d'afficher de la 4K dans une fenêtre)
         if self.on_frame:
-            k = 1
-            while ow // k > 1920:
-                k += 1
-            pw = ow // k
-            preview = cv2.resize(out, (pw, oh // k), interpolation=cv2.INTER_AREA) if k > 1 \
+            # aperçu calculé directement à la taille affichée (l'interface n'a plus rien à redimensionner)
+            tw, th = self.preview_size
+            k = min(1.0, tw / ow, th / oh)
+            pw, ph_ = max(2, int(ow * k)), max(2, int(oh * k))
+            preview = cv2.resize(out, (pw, ph_), interpolation=cv2.INTER_AREA) if k < 0.999 \
                 else (out.copy() if not include_hud else out)
             ph = preview.shape[0]
             if s.get("gestures.show_landmarks", True) and state.hands:

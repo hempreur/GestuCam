@@ -342,6 +342,11 @@ class TrackerThread:
             if job is None or tracker is None:
                 continue
             frame, frame_seq, t, mirrored = job
+            # 30 analyses/s suffisent aux gestes : au-delà on prendrait du processeur à la vidéo (caméra 60 i/s)
+            wait = getattr(self, "_last_infer", 0.0) + 1 / 30 - time.perf_counter()
+            if wait > 0:
+                self._stop.wait(wait)
+            self._last_infer = time.perf_counter()
             pw = int(cfg.get("process_width", 640))
             h, w = frame.shape[:2]
             if w > pw:

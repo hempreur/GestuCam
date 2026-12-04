@@ -215,8 +215,16 @@ class HandHologram(QWidget):
         self._t0 = time.perf_counter()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.update)
-        self._timer.start(50)
+        self._timer.setInterval(50)
         self.label = ""
+
+    def showEvent(self, e):
+        self._timer.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
 
     def set_hand(self, landmarks: np.ndarray | None) -> None:
         if landmarks is None:

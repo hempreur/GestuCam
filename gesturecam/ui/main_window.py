@@ -53,27 +53,38 @@ class Header(QWidget):
     def __init__(self, win: "MainWindow"):
         super().__init__()
         self.win = win
-        self.setFixedHeight(112)
+        self.setFixedHeight(122)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(22, 12, 20, 6)
-        lay.setSpacing(14)
+        lay.setContentsMargins(24, 10, 20, 8)
+        lay.setSpacing(12)
+        # emblème (objectif) + nom « GCamtools » + accroche, alignés et centrés verticalement
         emb = QLabel()
         pm = QPixmap(str(assets_dir() / "emblem.png"))
         if not pm.isNull():
-            emb.setPixmap(pm.scaled(QSize(86, 86), Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        lay.addWidget(emb)
+            emb.setPixmap(pm.scaled(QSize(94, 94), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        emb.setFixedSize(96, 96)
+        emb.setAlignment(Qt.AlignCenter)
+        lay.addWidget(emb, 0, Qt.AlignVCenter)
         brand = QVBoxLayout()
-        brand.setSpacing(0)
+        brand.setSpacing(2)
+        brand.setContentsMargins(0, 0, 0, 0)
         word = QLabel()
         wp = QPixmap(str(assets_dir() / "wordmark.png"))
         if not wp.isNull():
-            word.setPixmap(wp.scaledToHeight(64, Qt.SmoothTransformation))
+            wp = wp.scaledToHeight(66, Qt.SmoothTransformation)
+            word.setPixmap(wp)
+            word.setFixedSize(wp.size())
         else:
             word.setText("GCamtools")
             word.setObjectName("H1")
         brand.addWidget(word)
-        brand.addWidget(label("Caméra intelligente • Effets avancés • Contrôle par gestes", "Tagline"))
-        lay.addLayout(brand)
+        tag = label("Caméra intelligente • Effets avancés • Contrôle par gestes", "Tagline")
+        # le « G » du logo commence après une petite marge lumineuse : on aligne l'accroche dessus
+        tag.setContentsMargins(int(wp.width() * 0.05) if not wp.isNull() else 0, 0, 0, 0)
+        brand.addWidget(tag)
+        bw = QWidget()
+        bw.setLayout(brand)
+        lay.addWidget(bw, 0, Qt.AlignVCenter)
         lay.addStretch()
         self.toast = QLabel()
         self.toast.setStyleSheet("background: rgba(46,229,157,0.15); border: 1px solid rgba(46,229,157,0.7); "
@@ -222,7 +233,7 @@ class Sidebar(QWidget):
         logo = QLabel()
         pm = QPixmap(str(assets_dir() / "logo.png"))
         if not pm.isNull():
-            logo.setPixmap(pm.scaledToWidth(236, Qt.SmoothTransformation))
+            logo.setPixmap(pm.scaledToWidth(244, Qt.SmoothTransformation))
         logo.setAlignment(Qt.AlignCenter)
         brand.layout().addWidget(logo)
         tag = QLabel("Révolutionnez votre webcam !")
@@ -324,6 +335,9 @@ class MainWindow(QMainWindow):
         self.go(last if 0 <= last < len(NAV) else 0)
         self._cam_name = ""
         QTimer.singleShot(400, self._check_model)
+        self._size_timer = QTimer(self)
+        self._size_timer.timeout.connect(self._sync_preview_size)
+        self._size_timer.start(500)
         QTimer.singleShot(200, self._load_camera_name)
 
     # ------------------------------------------------------------ fenêtre
@@ -386,6 +400,17 @@ class MainWindow(QMainWindow):
             self.header.set_camera(self.ctx.pipeline.camera.status.state, self._cam_name or f"Caméra {cur}")
         except Exception:
             pass
+
+    def _sync_preview_size(self) -> None:
+        """Indique au pipeline la taille de l'aperçu affiché (il prépare l'image à cette taille)."""
+        views = [v for v in self.findChildren(VideoView) if v.isVisible()]
+        if self._full is not None and self._full.isVisible():
+            views.append(self._full.view)
+        if not views:
+            return
+        v = max(views, key=lambda x: x.width() * x.height())
+        dpr = v.devicePixelRatioF()
+        self.ctx.pipeline.preview_size = (int(v.width() * dpr), int(v.height() * dpr))
 
     def show_fullscreen_preview(self) -> None:
         if self._full is None:

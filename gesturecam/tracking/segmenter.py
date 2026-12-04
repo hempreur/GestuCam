@@ -89,6 +89,10 @@ class SegmenterThread:
             if job is None:
                 continue
             frame, t, mirrored = job
+            wait = getattr(self, "_last", 0.0) + 1 / 20 - time.perf_counter()  # 20 masques/s suffisent
+            if wait > 0:
+                self._stop.wait(wait)
+            self._last = time.perf_counter()
             small = cv2.resize(frame, (256, 144), interpolation=cv2.INTER_AREA)
             if mirrored:
                 small = cv2.flip(small, 1)

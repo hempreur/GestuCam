@@ -28,8 +28,12 @@ class VideoView(QWidget):
         self.placeholder = placeholder
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumSize(220, 124)
+        # opaque : chaque nouvelle image ne redessine que ce widget, pas les panneaux néon derrière
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.bg = QColor(10, 18, 44)
 
     def set_image(self, img: QImage) -> None:
+        img.setDevicePixelRatio(self.devicePixelRatioF())  # pixels réels de l'écran (affichage 125 %, 150 %…)
         self._img = img
         self.update()
 
@@ -44,11 +48,13 @@ class VideoView(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
+        p.fillRect(self.rect(), self.bg)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         if self._img is not None and not self._img.isNull():
-            iw, ih = self._img.width(), self._img.height()
+            dpr = self._img.devicePixelRatio()
+            iw, ih = self._img.width() / dpr, self._img.height() / dpr
             s = min(r.width() / iw, r.height() / ih)
             w, h = iw * s, ih * s
             target = QRectF(r.x() + (r.width() - w) / 2, r.y() + (r.height() - h) / 2, w, h)
@@ -61,7 +67,11 @@ class VideoView(QWidget):
         path.addRoundedRect(target, self.radius, self.radius)
         p.setClipPath(path)
         if self._img is not None:
-            p.drawImage(target, self._img)
+            dpr = self._img.devicePixelRatio()
+            if abs(self._img.width() / dpr - target.width()) < 2 and abs(self._img.height() / dpr - target.height()) < 2:
+                p.drawImage(target.topLeft(), self._img)  # déjà à la bonne taille : copie directe
+            else:
+                p.drawImage(target, self._img)
         else:
             g = QLinearGradient(target.topLeft(), target.bottomRight())
             g.setColorAt(0, QColor("#141026"))

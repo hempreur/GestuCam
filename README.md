@@ -12,7 +12,7 @@ Tout le traitement se fait sur votre ordinateur : aucune image ne quitte votre P
 
 ## Installation
 
-1. Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** et téléchargez **`GCamtools-Setup-2.0.0.exe`**.
+1. Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** et téléchargez **`GCamtools-Setup-2.0.1.exe`**.
 2. Lancez-le. Acceptez l'autorisation administrateur : elle sert à installer la webcam **GCamtools** dans Windows.
 3. Ouvrez GCamtools. Au premier lancement, l'application propose de télécharger les modèles MediaPipe (≈ 8 Mo). C'est son seul accès à Internet.
 

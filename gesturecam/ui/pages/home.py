@@ -384,20 +384,23 @@ class HomePage(QWidget):
         pv.view.set_image(img)
         h = int(self.ctx.settings.get("output.height", 1080))
         name = "4K" if h >= 2160 else f"{h}p"
-        pv.res.setText(f"{name} {st.fps:.0f}FPS")
-        pv.res.adjustSize()
-        pv.res.move(pv.width() - pv.res.width() - 18, 16)
+        txt = f"{name} {st.fps:.0f}FPS"
+        if pv.res.text() != txt:  # ne redessine que si le texte change
+            pv.res.setText(txt)
+            pv.res.adjustSize()
+            pv.res.move(pv.width() - pv.res.width() - 18, 16)
         if st.recording:
             t = int(st.rec_time)
-            pv.rec.setText(f"REC {t // 60:02d}:{t % 60:02d}")
-            pv.rec.set_dot(QColor(255, 40, 70) if int(st.rec_time * 2) % 2 == 0 else QColor(120, 20, 40))
+            badge = (f"REC {t // 60:02d}:{t % 60:02d}", (255, 40, 70) if int(st.rec_time * 2) % 2 == 0 else (120, 20, 40))
         elif st.privacy:
-            pv.rec.setText("CAMÉRA MASQUÉE")
-            pv.rec.set_dot(QColor(255, 180, 60))
+            badge = ("CAMÉRA MASQUÉE", (255, 180, 60))
         else:
-            pv.rec.setText("LIVE")
-            pv.rec.set_dot(QColor(46, 229, 157))
-        pv.rec.adjustSize()
+            badge = ("LIVE", (46, 229, 157))
+        if getattr(self, "_badge", None) != badge:
+            self._badge = badge
+            pv.rec.setText(badge[0])
+            pv.rec.set_dot(QColor(*badge[1]))
+            pv.rec.adjustSize()
         if pv.btn_rec.active != st.recording:
             pv.btn_rec.active = st.recording
             pv.btn_rec.update()
