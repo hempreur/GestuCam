@@ -5,7 +5,7 @@ import logging
 import threading
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainterPath, QPixmap, QRegion, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton,
     QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
@@ -24,7 +24,7 @@ from .pages.effects import EffectsPage
 from .pages.gestures import GesturesPage
 from .pages.home import HomePage
 from .pages.settings import SettingsPage
-from .neon import Background
+from .neon import WINDOW_RADIUS, Background
 from .widgets import VideoView, label
 
 log = logging.getLogger(__name__)
@@ -287,6 +287,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1280, 780)
 
         bg = Background()
+        self.bg = bg
         self.setCentralWidget(bg)
         root = QVBoxLayout(bg)
         root.setContentsMargins(0, 0, 0, 0)
@@ -355,6 +356,34 @@ class MainWindow(QMainWindow):
         g[7].setGeometry(0, h - EDGE * 2, EDGE * 2, EDGE * 2)
         for gr in g:
             gr.raise_()
+        self._apply_shape()
+
+    def _apply_shape(self) -> None:
+        """Coins arrondis par masque de fenêtre (aucun coût à l'affichage, contrairement à une fenêtre
+        transparente) ; sous Windows 11, on demande en plus à DWM d'adoucir les coins."""
+        rounded = not (self.isMaximized() or self.isFullScreen())
+        self.bg.set_rounded(rounded)
+        if not rounded:
+            self.clearMask()
+            return
+        path = QPainterPath()
+        path.addRoundedRect(0, 0, self.width(), self.height(), WINDOW_RADIUS, WINDOW_RADIUS)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+        self._dwm_round()
+
+    def _dwm_round(self) -> None:
+        import sys
+
+        if sys.platform != "win32" or getattr(self, "_dwm_done", False):
+            return
+        self._dwm_done = True
+        try:
+            import ctypes
+
+            pref = ctypes.c_int(2)  # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(int(self.winId()), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        except Exception:
+            pass
 
     def changeEvent(self, e):
         super().changeEvent(e)
@@ -362,6 +391,7 @@ class MainWindow(QMainWindow):
             self.header.max_btn.setIcon(icon("restore" if self.isMaximized() else "maximize", "#ffffff", 20))
             for gr in self._grips:
                 gr.setVisible(not self.isMaximized())
+            self._apply_shape()
 
     def toggle_max(self) -> None:
         self.showNormal() if self.isMaximized() else self.showMaximized()

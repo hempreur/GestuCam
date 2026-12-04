@@ -12,7 +12,7 @@ Tout le traitement se fait sur votre ordinateur : aucune image ne quitte votre P
 
 ## Installation
 
-1. Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** et téléchargez **`GCamtools-Setup-2.0.1.exe`**.
+1. Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** et téléchargez **`GCamtools-Setup-2.0.2.exe`**.
 2. Lancez-le. Acceptez l'autorisation administrateur : elle sert à installer la webcam **GCamtools** dans Windows.
 3. Ouvrez GCamtools. Au premier lancement, l'application propose de télécharger les modèles MediaPipe (≈ 8 Mo). C'est son seul accès à Internet.
 
@@ -58,7 +58,7 @@ Les gestes qui déclenchent quelque chose se tiennent à peu près immobiles une
   - l'aperçu, avec les pastilles LIVE / REC / CAMÉRA MASQUÉE et la résolution réelle ;
   - les boutons photo, enregistrement, webcam GCamtools et plein écran (F11) ;
   - le panneau **Contrôle par Gestes**, avec la main détectée affichée en hologramme et la sensibilité ;
-  - le bandeau **Filtres vidéo**, dont les vignettes montrent votre propre image ; recherche et favoris par clic droit ;
+  - le bandeau **Filtres vidéo**, avec une image de référence fixe par filtre ; recherche et favoris par clic droit ;
   - les **Réglages rapides** : qualité vidéo jusqu'en 4K 60 i/s, mode de rendu, arrière-plan flou, beauté visage, auto-exposition.
 - **Effets & Filtres** :
   - la bibliothèque d'animations : aperçu, couleurs, durée, taille, intensité, vitesse, association à un geste, import d'images PNG, profils ;

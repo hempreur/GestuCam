@@ -70,12 +70,22 @@ class NeonPanel(QFrame):
         paint_neon_frame(p, r, self.radius, self.glow, strength=1.3 if self.strong else 1.0)
 
 
+WINDOW_RADIUS = 22
+
+
 class Background(QWidget):
-    """Fond de la fenêtre : dégradé nuit, halos bleus et violets, traînées lumineuses."""
+    """Fond de la fenêtre : dégradé nuit, halos bleus et violets, traînées lumineuses, contour néon arrondi."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._cache: QPixmap | None = None
+        self.rounded = True
+
+    def set_rounded(self, on: bool) -> None:
+        if on != self.rounded:
+            self.rounded = on
+            self._cache = None
+            self.update()
 
     def resizeEvent(self, e):
         self._cache = None
@@ -106,6 +116,22 @@ class Background(QWidget):
                 pen.setCapStyle(Qt.RoundCap)
                 p.setPen(pen)
                 p.drawPath(path)
+        # contour néon de la fenêtre (coins arrondis ; droit quand la fenêtre est agrandie)
+        r = QRectF(1.5, 1.5, w - 3, h - 3)
+        rad = WINDOW_RADIUS if self.rounded else 0
+        for width, a in ((10, 26), (5, 60)):
+            g2 = QLinearGradient(0, 0, w, h)
+            g2.setColorAt(0, QColor(25, 200, 255, a))
+            g2.setColorAt(1, QColor(150, 90, 255, a))
+            p.setPen(QPen(QBrush(g2), width))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(width / 2, width / 2, -width / 2, -width / 2), max(0, rad - width / 2), max(0, rad - width / 2))
+        g3 = QLinearGradient(0, 0, w, h)
+        g3.setColorAt(0, QColor(60, 210, 255))
+        g3.setColorAt(0.5, QColor(70, 120, 255))
+        g3.setColorAt(1, QColor(170, 100, 255))
+        p.setPen(QPen(QBrush(g3), 2.2))
+        p.drawRoundedRect(r, rad, rad)
         p.end()
         return pm
 

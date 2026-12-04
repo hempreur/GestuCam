@@ -1,7 +1,7 @@
 ; Installateur Windows de GCamtools (Inno Setup 6 : https://jrsoftware.org/isinfo.php)
 ; Prérequis : build_exe.bat doit avoir produit dist\GCamtools
 #define AppName "GCamtools"
-#define AppVersion "2.0.1"
+#define AppVersion "2.0.2"
 
 [Setup]
 AppId={{6D3F2B9A-6E7C-4B8E-9C1A-3F5E7A9B1C2D}

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import cv2
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
@@ -31,6 +31,36 @@ QUALITY = [  # libellé, (largeur, hauteur, i/s)
     ("4K 60FPS", (3840, 2160, 60)),
 ]
 RENDER = [("Auto", "balanced"), ("Qualité", "quality"), ("Économie", "eco")]
+
+
+def reference_scene(w: int = 240, h: int = 136):
+    """Image de référence fixe (coucher de soleil, montagnes, palmiers) pour les vignettes de filtres."""
+    import numpy as np
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    v = yy / h
+    sky = np.dstack([90 + 120 * v, 60 + 90 * v, 120 + 130 * (1 - v) ** 0.5])  # BGR : violet -> orangé
+    img = sky.clip(0, 255).astype(np.uint8)
+    cv2.circle(img, (int(w * 0.62), int(h * 0.52)), int(h * 0.2), (90, 200, 255), -1, cv2.LINE_AA)
+    cv2.circle(img, (int(w * 0.62), int(h * 0.52)), int(h * 0.26), (110, 190, 255), 2, cv2.LINE_AA)
+    mount = np.array([[0, h * 0.7], [w * 0.18, h * 0.48], [w * 0.33, h * 0.62], [w * 0.5, h * 0.44], [w * 0.7, h * 0.64],
+                      [w * 0.86, h * 0.5], [w, h * 0.66], [w, h], [0, h]], np.int32)
+    cv2.fillPoly(img, [mount], (90, 40, 70), cv2.LINE_AA)
+    water = img[int(h * 0.74):, :].astype(np.float32)
+    water[:] = water * 0.4 + np.array([120, 70, 60], np.float32) * 0.6
+    img[int(h * 0.74):, :] = water.astype(np.uint8)
+    for k in range(5):
+        y = int(h * (0.79 + k * 0.04))
+        cv2.line(img, (int(w * 0.52), y), (int(w * 0.72), y), (120, 200, 255), 1, cv2.LINE_AA)
+    for bx, sc in ((0.12, 1.0), (0.9, 0.85)):  # palmiers
+        x0, y0 = int(w * bx), h
+        top = (x0 + int(8 * sc), int(h * (0.35 + (1 - sc) * 0.3)))
+        cv2.line(img, (x0, y0), top, (40, 20, 30), max(2, int(4 * sc)), cv2.LINE_AA)
+        for a in (-2.6, -2.0, -1.2, -0.6, 0.2, 0.7):
+            import math
+            end = (int(top[0] + math.cos(a) * 34 * sc), int(top[1] + math.sin(a) * 22 * sc + 10 * sc))
+            cv2.line(img, top, end, (40, 20, 30), max(2, int(3 * sc)), cv2.LINE_AA)
+    return img
 
 
 class RoundButton(QPushButton):
@@ -268,9 +298,7 @@ class HomePage(QWidget):
         root.setRowStretch(0, 1)
         root.setColumnStretch(0, 1)
 
-        self._thumb_timer = QTimer(self)
-        self._thumb_timer.timeout.connect(self._update_thumbs)
-        self._thumb_timer.start(1500)
+        self._make_thumbs()  # une seule fois : aucune charge pendant l'utilisation de la caméra
         QShortcut(QKeySequence("F11"), self, activated=lambda: self.window().show_fullscreen_preview())
         self.refresh()
 
@@ -335,18 +363,13 @@ class HomePage(QWidget):
             c.favorite = fid in favs
             c.update()
 
-    def _update_thumbs(self) -> None:
-        if not self.isVisible():
-            return
-        src = self.ctx.pipeline.last_output
-        if src is None:
-            return
-        small = cv2.resize(src, (200, 112), interpolation=cv2.INTER_AREA)
+    def _make_thumbs(self) -> None:
+        ref = reference_scene()
         for fid, c in self.cards.items():
-            if fid == "none" or not c.isVisible():
+            if fid == "none":
                 continue
             try:
-                c.set_pixmap(QPixmap.fromImage(bgr_to_qimage(self.proc.apply_filter(small, fid, 1.0))))
+                c.set_pixmap(QPixmap.fromImage(bgr_to_qimage(self.proc.apply_filter(ref, fid, 1.0))))
             except Exception:
                 pass
 
