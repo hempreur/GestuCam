@@ -309,6 +309,10 @@ class CameraEngine:
                         self._pool = ThreadPoolExecutor(max_workers=max(2, min(6, (os.cpu_count() or 4) - 2)),
                                                         thread_name_prefix="MJPEGDecode")
                 self.parallel_decode = raw
+                c = self.status.caps
+                log.info("caméra ouverte : demandé %dx%d@%s %s, obtenu %dx%d@%.0f %s, décodage parallèle=%s",
+                         self.width, self.height, self.fps, self.fourcc, c.actual_width, c.actual_height,
+                         c.actual_fps, c.fourcc or "?", raw)
                 mode = " · décodage parallèle" if raw else ""
                 self._emit("running", f"{self.status.caps.actual_width}×{self.status.caps.actual_height}{mode}")
                 failures = 0

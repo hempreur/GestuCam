@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QKeySequence, QPainterPath, QPixmap, QRegion, QShortcut
@@ -320,6 +321,7 @@ class MainWindow(QMainWindow):
         ico = assets_dir() / "icon.png"
         self.setWindowIcon(QIcon(str(ico)) if ico.exists() else QIcon(icon_pixmap("camera", theme.ACCENT2, 64)))
         self.resize(1680, 960)
+        self._ui_t0, self._ui_n, self._ui_ms = time.perf_counter(), 0, 0.0
         self.setMinimumSize(1280, 780)
 
         bg = Background()
@@ -485,6 +487,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ flux & événements
     def _on_frame(self, img, st) -> None:
+        t0 = time.perf_counter()
         try:
             self.stack.currentWidget().on_frame(img, st)
             if self._full is not None and self._full.isVisible():
@@ -493,6 +496,12 @@ class MainWindow(QMainWindow):
                 self._tray.setToolTip(f"GCamtools — {st.fps:.0f} i/s" + (" — REC" if st.recording else ""))
         finally:
             self.ctx.bridge.frame_consumed()
+            self._ui_n += 1
+            self._ui_ms += (time.perf_counter() - t0) * 1000
+            now = time.perf_counter()
+            if now - self._ui_t0 >= 2.0:
+                self.ctx.pipeline.ui_perf = {"fps": self._ui_n / (now - self._ui_t0), "ms": self._ui_ms / max(1, self._ui_n)}
+                self._ui_t0, self._ui_n, self._ui_ms = now, 0, 0.0
 
     def _on_event(self, kind: str, data) -> None:
         if kind == "settings_changed":

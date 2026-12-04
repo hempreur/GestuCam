@@ -105,7 +105,9 @@ class Pipeline:
         self._rthread: threading.Thread | None = None
         self._a_ms = 0.0
         self._overload = 0
-        self.preview_size = (1600, 900)  # taille de l'aperçu à l'écran (mise à jour par l'interface)
+        self.preview_size = (1600, 900)
+        self.ui_perf: dict = {}  # images/s et temps d'affichage mesurés par l'interface
+        self._perf_log_t = 0.0  # taille de l'aperçu à l'écran (mise à jour par l'interface)
 
     # ================================================================ cycle de vie
     def start(self) -> None:
@@ -406,6 +408,19 @@ class Pipeline:
                 self.stats.fps = fps_n / (t - fps_t0)
                 self.stats.camera_fps = self.camera.status.fps
                 fps_t0, fps_n = t, 0
+                if t - self._perf_log_t >= 10.0:
+                    self._perf_log_t = t
+                    self._log_perf()
+
+    def _log_perf(self) -> None:
+        """Bilan de performance dans le journal (toutes les 10 s) pour diagnostiquer une baisse d'images/s."""
+        st, ui = self.stats, self.ui_perf
+        log.info("perf : caméra %.1f i/s, sortie %.1f i/s, étape A %.1f ms, image %.1f ms, mains %.1f ms, "
+                 "interface %.1f i/s (%.1f ms), allégé=%s, décodage parallèle=%s, filtre=%s, %dx%d@%s",
+                 st.camera_fps, st.fps, self._a_ms, st.frame_ms, st.infer_ms, ui.get("fps", 0.0), ui.get("ms", 0.0),
+                 st.fast, self.camera.parallel_decode, self.settings.get("image.filter", "none"),
+                 self.settings.get("output.width", 0), self.settings.get("output.height", 0),
+                 self.settings.get("output.fps", 0))
 
     def _stage_b(self, job: dict, dt: float) -> None:
         s = self.settings
