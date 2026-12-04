@@ -4,8 +4,8 @@ from __future__ import annotations
 import logging
 import threading
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainterPath, QPixmap, QRegion, QShortcut
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QKeySequence, QPainterPath, QPixmap, QRegion, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton,
     QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
@@ -24,7 +24,7 @@ from .pages.effects import EffectsPage
 from .pages.gestures import GesturesPage
 from .pages.home import HomePage
 from .pages.settings import SettingsPage
-from .neon import WINDOW_RADIUS, Background
+from .neon import WINDOW_RADIUS, Background, paint_neon_frame
 from .widgets import VideoView, label
 
 log = logging.getLogger(__name__)
@@ -45,6 +45,63 @@ class EdgeGrip(QWidget):
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and self.window().windowHandle():
             self.window().windowHandle().startSystemResize(self.edges)
+
+
+PARTNER_URL = "https://babelvisio.com"
+
+
+class PartnerCard(QWidget):
+    """Encart partenaire BabelVisio (bas de la barre latérale) ; un clic ouvre le site dans le navigateur."""
+
+    def __init__(self):
+        super().__init__()
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Ouvrir babelvisio.com dans votre navigateur")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 20)
+        lay.setSpacing(6)
+        tag = QLabel("PARTENAIRE")
+        tag.setStyleSheet("color: #b7b2ff; font-size: 11px; letter-spacing: 2px; background: rgba(108,99,255,0.22); "
+                          "border: 1px solid rgba(140,132,255,0.6); border-radius: 8px; padding: 2px 8px;")
+        tr = QHBoxLayout()
+        tr.addWidget(tag)
+        tr.addStretch()
+        lay.addLayout(tr)
+        name = QLabel("<span style='color:#ffffff'>Babel</span><span style='color:#8f88ff'>Visio</span>")
+        name.setStyleSheet("font-size: 27px;")
+        lay.addWidget(name)
+        sub = QLabel("On se retrouve. On discute. On joue.")
+        sub.setStyleSheet("color: #d9d7ff; font-size: 14px;")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+        feats = QLabel("<span style='color:#6c63ff'>●</span> Salons visio, vocal et chat<br>"
+                       "<span style='color:#6c63ff'>●</span> Jeux multijoueurs entre amis<br>"
+                       "<span style='color:#6c63ff'>●</span> Pseudo, flux chiffrés")
+        feats.setStyleSheet("color: #a9a9bb; font-size: 13px;")
+        lay.addWidget(feats)
+        lay.addSpacing(6)
+        btn = QPushButton("Découvrir babelvisio.com  ›")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setMinimumHeight(42)
+        btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6c63ff, stop:1 #a35bff); "
+                          "border: 1px solid #c3bdff; border-radius: 12px; color: white; font-size: 14px; }"
+                          "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #847cff, stop:1 #b679ff); }")
+        btn.clicked.connect(self.open_site)
+        lay.addWidget(btn)
+
+    @staticmethod
+    def open_site() -> None:
+        QDesktopServices.openUrl(QUrl(PARTNER_URL))
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.open_site()
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        paint_neon_frame(p, QRectF(self.rect()).adjusted(7, 7, -7, -7), 20, True,
+                         c1=QColor(108, 99, 255), c2=QColor(190, 90, 255), strength=1.2)
 
 
 class Header(QWidget):
@@ -216,6 +273,10 @@ class Sidebar(QWidget):
         nl.addWidget(card)
         lay.addWidget(nav)
         lay.addStretch()
+        # encart partenaire
+        self.partner = PartnerCard()
+        lay.addWidget(self.partner)
+        lay.addSpacing(8)
         # statut
         self.status = QLabel()
         self.status.setStyleSheet("font-size: 15px; padding-left: 10px;")
