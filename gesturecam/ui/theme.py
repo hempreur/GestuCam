@@ -43,8 +43,8 @@ QPushButton#Nav {{
 }}
 QPushButton#Nav:hover {{ background: rgba(47,123,255,0.12); color: white; }}
 QPushButton#Nav:checked {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1c5cff, stop:1 #1aa6ff);
-    border: 1px solid #7fd4ff; color: white;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #13a8ff, stop:0.55 #3b6bff, stop:1 #8a4dff);
+    border: 1px solid #9fe3ff; color: white;
 }}
 
 /* ------------------------------------------------ textes */
@@ -53,7 +53,7 @@ QLabel#H2 {{ font-size: 19px; }}
 QLabel#H3 {{ font-size: 16px; }}
 QLabel#Muted {{ color: {MUTED}; }}
 QLabel#Small {{ color: {MUTED}; font-size: 12px; }}
-QLabel#Tagline {{ color: #dbe6ff; font-size: 15px; }}
+QLabel#Tagline {{ color: #b9c2d8; font-size: 15px; letter-spacing: 1px; }}
 
 /* ------------------------------------------------ cartes des écrans secondaires */
 QFrame#Card, QFrame#CardHi {{
@@ -71,10 +71,10 @@ QPushButton:hover {{ border-color: #7fd4ff; background: rgba(32,60,130,0.9); }}
 QPushButton:pressed {{ background: rgba(40,80,170,0.95); }}
 QPushButton:disabled {{ color: #5a6a90; border-color: #242424; }}
 QPushButton#Primary {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563ff, stop:1 #1ab4ff);
-    border: 1px solid #8fdcff; color: white;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #13a8ff, stop:0.55 #3b6bff, stop:1 #8a4dff);
+    border: 1px solid #9fe3ff; color: white;
 }}
-QPushButton#Primary:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #3a75ff, stop:1 #3cc4ff); }}
+QPushButton#Primary:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #3cc0ff, stop:0.55 #5a84ff, stop:1 #a06bff); }}
 QPushButton#Danger {{ background: rgba(255,59,92,0.15); border: 1px solid rgba(255,59,92,0.7); color: #ffc0cb; }}
 QPushButton#Tag {{ border-radius: 14px; padding: 6px 14px; color: {MUTED}; font-size: 13px; }}
 QPushButton#Tag:checked {{ background: rgba(47,123,255,0.35); border: 1px solid #7fd4ff; color: white; }}

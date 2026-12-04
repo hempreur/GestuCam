@@ -38,11 +38,19 @@ def paint_neon_frame(p: QPainter, rect: QRectF, radius: float = 18, glow: bool =
             p.drawPath(_rounded(rect, radius))
     if fill:
         bg = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        bg.setColorAt(0, QColor(22,22,22, 235))
-        bg.setColorAt(1, QColor(13,13,13, 240))
+        bg.setColorAt(0, QColor(26, 27, 34, 238))
+        bg.setColorAt(0.35, QColor(12, 12, 16, 242))
+        bg.setColorAt(1, QColor(6, 6, 8, 246))
         p.setPen(Qt.NoPen)
         p.setBrush(bg)
         p.drawPath(_rounded(rect, radius))
+        # reflet « verre » le long du bord haut
+        hl = QLinearGradient(rect.left(), 0, rect.right(), 0)
+        hl.setColorAt(0, QColor(255, 255, 255, 0))
+        hl.setColorAt(0.5, QColor(255, 255, 255, 38))
+        hl.setColorAt(1, QColor(255, 255, 255, 0))
+        p.setPen(QPen(QBrush(hl), 1))
+        p.drawLine(QPointF(rect.left() + radius, rect.top() + 1.5), QPointF(rect.right() - radius, rect.top() + 1.5))
     g = QLinearGradient(rect.topLeft(), rect.bottomRight())
     g.setColorAt(0, QColor(c1.red(), c1.green(), c1.blue(), int(230 * min(1.0, strength))))
     g.setColorAt(1, QColor(c2.red(), c2.green(), c2.blue(), int(230 * min(1.0, strength))))
@@ -71,6 +79,7 @@ class NeonPanel(QFrame):
 
 
 WINDOW_RADIUS = 22
+HEADER_LINE_Y = 143  # bas de l'en-tête (hauteur 142)
 
 
 class Background(QWidget):
@@ -96,7 +105,32 @@ class Background(QWidget):
         pm = QPixmap(w, h)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(0, 0, w, h, QColor(0, 0, 0))  # fond noir pur
+        p.fillRect(0, 0, w, h, QColor(0, 0, 0))  # base noire
+        # halos néon très discrets : cyan derrière le logo, violet en bas à droite
+        for cx, cy, rad_, col in ((135, 70, 340, QColor(25, 170, 255, 60)), (w * 0.62, -40, 420, QColor(90, 70, 255, 26)),
+                                  (w + 40, h + 40, 620, QColor(150, 70, 255, 52)), (-60, h + 60, 420, QColor(25, 150, 255, 26))):
+            rg = QRadialGradient(QPointF(cx, cy), rad_)
+            rg.setColorAt(0, col)
+            rg.setColorAt(1, QColor(col.red(), col.green(), col.blue(), 0))
+            p.fillRect(0, 0, w, h, rg)
+        # trame de points fine (texture « carbone »)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 13))
+        step = 22
+        for y in range(step // 2, h, step):
+            for x in range(step // 2, w, step):
+                p.drawEllipse(QPointF(x, y), 0.9, 0.9)
+        # filet néon sous l'en-tête, qui s'estompe aux extrémités
+        hy = HEADER_LINE_Y + 0.5
+        for width, a in ((7, 22), (3, 60), (1.2, 210)):
+            lg = QLinearGradient(0, 0, w, 0)
+            lg.setColorAt(0.0, QColor(25, 200, 255, 0))
+            lg.setColorAt(0.12, QColor(25, 200, 255, a))
+            lg.setColorAt(0.55, QColor(80, 120, 255, a))
+            lg.setColorAt(0.88, QColor(160, 90, 255, a))
+            lg.setColorAt(1.0, QColor(160, 90, 255, 0))
+            p.setPen(QPen(QBrush(lg), width))
+            p.drawLine(QPointF(20, hy), QPointF(w - 20, hy))
         # contour néon de la fenêtre (coins arrondis ; droit quand la fenêtre est agrandie)
         r = QRectF(1.5, 1.5, w - 3, h - 3)
         rad = WINDOW_RADIUS if self.rounded else 0

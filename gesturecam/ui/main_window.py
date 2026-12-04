@@ -68,6 +68,11 @@ class Header(QWidget):
             logo.setText("GCamtools")
             logo.setObjectName("H1")
         lay.addWidget(logo, 0, Qt.AlignVCenter)
+        lay.addSpacing(18)
+        tag = QLabel("Caméra intelligente  <span style='color:#19c3ff'>◆</span>  Effets avancés  "
+                     "<span style='color:#8a4dff'>◆</span>  Contrôle par gestes")
+        tag.setObjectName("Tagline")
+        lay.addWidget(tag, 0, Qt.AlignVCenter)
         lay.addStretch()
         self.toast = QLabel()
         self.toast.setStyleSheet("background: rgba(46,229,157,0.15); border: 1px solid rgba(46,229,157,0.7); "
