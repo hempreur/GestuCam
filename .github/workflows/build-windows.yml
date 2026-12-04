@@ -136,7 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v2.0.2-build${{ github.run_number }}"
-          gh release create $tag dist/GCamtools-Setup-2.0.2.exe dist/GCamtools-Windows-portable.zip dist/GCamtools-VirtualCam-driver.zip `
+          $tag = "v2.0.3-build${{ github.run_number }}"
+          gh release create $tag dist/GCamtools-Setup-2.0.3.exe dist/GCamtools-Windows-portable.zip dist/GCamtools-VirtualCam-driver.zip `
             --title "GCamtools pour Windows (build ${{ github.run_number }})" `
-            --notes "Installateur (recommandé, installe aussi la webcam GCamtools) : GCamtools-Setup-2.0.2.exe. Version portable : décompressez le .zip, lancez GCamtools.exe puis Paramètres > Installer la webcam GCamtools." --latest
+            --notes "Installateur (recommandé, installe aussi la webcam GCamtools) : GCamtools-Setup-2.0.3.exe. Version portable : décompressez le .zip, lancez GCamtools.exe puis Paramètres > Installer la webcam GCamtools." --latest
