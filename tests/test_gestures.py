@@ -244,3 +244,37 @@ def test_hand_tracks_stable_ids_and_sides():
     assert ids[0.3][1] == "Left" and ids[0.7][1] == "Right"
     hands = tr.update([(right.landmarks, "Right", 0.9)], 10 / 30, True, 0.5)  # une main perdue
     assert len(hands) == 2 and sum(h.ghost for h in hands) == 1
+
+
+def test_wave_detected_despite_blur_flicker_and_dropouts():
+    """Main agitée floue : formes de doigts erronées, main perdue certaines images."""
+    rng = np.random.default_rng(3)
+    shapes = [open_palm, fist, v_sign, lambda **k: make_hand((True, True, True, False), "folded", **k)]
+    e = _engine()
+    t, fired, shown = 0.0, [], []
+    for i in range(75):  # 2,5 s, ~2,5 allers-retours par seconde, 25 i/s
+        x = 0.5 + 0.09 * np.sin(i / 25 * 2 * np.pi * 2.5)
+        if i % 6 == 5:
+            hands = ()  # perte de suivi (flou de mouvement)
+        else:
+            h = shapes[int(rng.integers(0, len(shapes)))](center=(x, 0.55))
+            h.track_id = 7
+            hands = (h,)
+        st = e.update(result(*hands, seq=i + 1), now=t)
+        fired += st.triggers
+        shown.append(st.label)
+        t += 1 / 25
+    assert [f.gesture for f in fired] == ["WAVE"]
+    assert "WAVE" in shown  # l'indicateur affiche « Agiter la main » pendant le mouvement
+
+
+def test_moving_fist_is_not_a_wave():
+    e = _engine()
+    t, fired = 0.0, []
+    for i in range(60):
+        x = 0.5 + 0.1 * np.sin(i / 25 * 2 * np.pi * 2.0)
+        h = fist(center=(x, 0.55))
+        h.track_id = 3
+        fired += e.update(result(h, seq=i + 1), now=t).triggers
+        t += 1 / 25
+    assert not [f for f in fired if f.gesture == "WAVE"]

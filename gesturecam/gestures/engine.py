@@ -40,6 +40,7 @@ class GestureState:
     triggers: list[Trigger] = field(default_factory=list)
     continuous: list[Continuous] = field(default_factory=list)
     dt: float = 0.0
+    wave: int = 0  # allers-retours détectés (0 à 3)
 
 
 class GestureEngine:
@@ -61,7 +62,8 @@ class GestureEngine:
         self.last_update = None
         self._prev: dict[str, object] = {}
         self._swipe_hist: deque[tuple[float, float, float]] = deque(maxlen=30)
-        self._wave_hist: deque[tuple[float, float]] = deque(maxlen=90)
+        self._wave_hists: dict[object, deque] = {}
+        self._wave_shown_until = 0.0
         self._label_hist: dict[object, deque] = {}
         self._speed = 0.0
         self._last_center: tuple[float, np.ndarray] | None = None
@@ -142,19 +144,29 @@ class GestureEngine:
             self._speed = 0.0
 
         # ---------------------------------------------------- main agitée (« coucou »)
+        # Basé uniquement sur le MOUVEMENT de la paume : quand on agite la main, l'image est floue et la
+        # forme des doigts n'est pas fiable (voire la main disparaît une ou deux images).
         waving = 0
-        if hands and len(hands) == 1 and labels[p_idx] in ("OPEN_PALM", "FOUR"):
-            self._wave_hist.append((now, float(hands[p_idx].palm_center[0])))
-            waving = self._count_reversals(now)
-            if waving >= 3:
-                b = bindings.get("WAVE", {})
-                if b.get("enabled", True) and now - self.last_fire.get("WAVE", -1e9) >= float(b.get("cooldown", 6.0)):
-                    self.last_fire["WAVE"] = now
-                    state.triggers.append(Trigger("WAVE", b.get("action", "none"), b.get("animation"), b.get("param"), (0.5, 0.45)))
-                    self.fired = True
-                self._wave_hist.clear()
-        else:
-            self._wave_hist.clear()
+        for i, h in enumerate(hands):
+            key = h.track_id or f"i{i}"
+            hist = self._wave_hists.setdefault(key, deque(maxlen=120))
+            if not h.ghost:
+                hist.append((now, float(h.palm_center[0]), labels[i], h.palm_size))
+        for key in list(self._wave_hists):
+            hist = self._wave_hists[key]
+            if not hist or now - hist[-1][0] > 0.6:  # main absente depuis trop longtemps
+                del self._wave_hists[key]
+                continue
+            waving = max(waving, self._count_reversals(hist, now))
+        if waving >= 3:
+            self._wave_hists.clear()
+            b = bindings.get("WAVE", {})
+            if b.get("enabled", True) and now - self.last_fire.get("WAVE", -1e9) >= float(b.get("cooldown", 6.0)):
+                self.last_fire["WAVE"] = now
+                state.triggers.append(Trigger("WAVE", b.get("action", "none"), b.get("animation"), b.get("param"), (0.5, 0.45)))
+            self.fired = True
+            self._wave_shown_until = now + 0.8
+        state.wave = waving
 
         # ---------------------------------------------------- balayages
         if hands and not waving and labels[p_idx] in ("OPEN_PALM", "FOUR") and raw not in ("TWO_OPEN_SPREAD",):
@@ -186,6 +198,12 @@ class GestureEngine:
             self._prev.clear()
 
         state.label = self.current
+        if waving >= 1 or now < self._wave_shown_until:
+            # retour visuel : « Agiter la main » + progression, au lieu des formes de doigts floues
+            state.label = "WAVE"
+            state.progress = 1.0 if now < self._wave_shown_until else min(1.0, waving / 3)
+            self.last_state = state
+            return state
         if self.current is None:
             self.last_state = state
             return state
@@ -257,12 +275,20 @@ class GestureEngine:
                 del self._label_hist[k]
         return out
 
-    def _count_reversals(self, now: float, window: float = 1.6, amp: float = 0.035) -> int:
-        pts = [x for t, x in self._wave_hist if now - t <= window]
-        if len(pts) < 6:
+    def _count_reversals(self, hist, now: float, window: float = 1.8) -> int:
+        """Nombre d'allers-retours nets dans la fenêtre (amplitude relative à la taille de la main)."""
+        pts = [(x, lab, ps) for t, x, lab, ps in hist if now - t <= window]
+        if len(pts) < 5:
             return 0
-        rev, direction, ext, start = 0, 0, pts[0], pts[0]
-        for x in pts[1:]:
+        # une main qui saisit/pointe/pince sert à déplacer ou zoomer : ce n'est pas un coucou
+        busy = sum(1 for _x, lab, _p in pts if lab in ("FIST", "POINT", "PINCH", "SPREAD"))
+        if busy > len(pts) * 0.6:
+            return 0
+        palm = float(np.median([p for _x, _l, p in pts]))
+        amp = max(0.018, 0.3 * palm)
+        xs = [x for x, _l, _p in pts]
+        rev, direction, ext, start = 0, 0, xs[0], xs[0]
+        for x in xs[1:]:
             if direction == 0:
                 if x - start > amp:
                     direction, ext = 1, x

@@ -135,7 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.2.0-build${{ github.run_number }}"
-          gh release create $tag dist/GestureCam-Setup-1.2.0.exe dist/GestureCam-Windows-portable.zip dist/GestureCam-VirtualCam-driver.zip `
+          $tag = "v1.2.1-build${{ github.run_number }}"
+          gh release create $tag dist/GestureCam-Setup-1.2.1.exe dist/GestureCam-Windows-portable.zip dist/GestureCam-VirtualCam-driver.zip `
             --title "GestureCam pour Windows (build ${{ github.run_number }})" `
-            --notes "Installateur (recommandé, installe aussi la webcam GestureCam) : GestureCam-Setup-1.2.0.exe. Version portable : décompressez le .zip, lancez GestureCam.exe puis Paramètres > Installer la webcam GestureCam." --latest
+            --notes "Installateur (recommandé, installe aussi la webcam GestureCam) : GestureCam-Setup-1.2.1.exe. Version portable : décompressez le .zip, lancez GestureCam.exe puis Paramètres > Installer la webcam GestureCam." --latest
