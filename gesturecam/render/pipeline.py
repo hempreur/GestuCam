@@ -107,7 +107,11 @@ class Pipeline:
         self._overload = 0
         self.preview_size = (1600, 900)
         self.ui_perf: dict = {}  # images/s et temps d'affichage mesurés par l'interface
-        self._perf_log_t = 0.0  # taille de l'aperçu à l'écran (mise à jour par l'interface)
+        self._perf_log_t = 0.0
+        self._slow_s = 0  # secondes consécutives sous le rythme demandé (traitement trop lourd)
+        self._cam_slow_s = 0  # secondes consécutives où la webcam elle-même est lente
+        self._cam_warned = False
+        self._force_fast = False  # taille de l'aperçu à l'écran (mise à jour par l'interface)
 
     # ================================================================ cycle de vie
     def start(self) -> None:
@@ -139,6 +143,8 @@ class Pipeline:
         self.camera.stop()
 
     def _start_camera(self) -> None:
+        self._force_fast = False  # nouveau réglage : on réévalue
+        self._slow_s = self._cam_slow_s = 0
         c = self.settings.section("camera")
         src = self.source_override if self.source_override is not None else c.get("index", 0)
         self.camera.start(src, int(c.get("width", 1920)), int(c.get("height", 1080)), int(c.get("fps", 30)),
@@ -376,7 +382,7 @@ class Pipeline:
     def _fast_mode(self, pixels: int) -> bool:
         """Allège les traitements coûteux en très haute définition ou si l'ordinateur ne suit pas."""
         mode = self.settings.get("performance.mode", "balanced")
-        if mode == "eco":
+        if mode == "eco" or self._force_fast:
             return True
         budget = 1000.0 / max(15, int(self.settings.get("output.fps", 30)))
         if self._a_ms > budget * 1.05:
@@ -408,9 +414,48 @@ class Pipeline:
                 self.stats.fps = fps_n / (t - fps_t0)
                 self.stats.camera_fps = self.camera.status.fps
                 fps_t0, fps_n = t, 0
+                self._guard()
                 if t - self._perf_log_t >= 10.0:
                     self._perf_log_t = t
                     self._log_perf()
+
+    def _guard(self) -> None:
+        """Garde-fou de fluidité (appelé chaque seconde) : si l'ordinateur ne suit pas le rythme demandé,
+        on allège les traitements, puis on passe en 30 i/s, en le signalant. Si c'est la webcam elle-même
+        qui ralentit (pièce sombre), on le dit au lieu d'accuser le traitement."""
+        target = int(self.settings.get("output.fps", 30) or 30)
+        st = self.stats
+        if self.source_override is not None or target <= 0:  # mode démo / fichier vidéo : rien à surveiller
+            return
+        if st.fps >= target * 0.85:
+            self._slow_s = 0
+            self._cam_slow_s = 0
+            return
+        if st.camera_fps < target * 0.85:  # la webcam ne livre pas assez d'images : rien à alléger ici
+            self._slow_s = 0
+            self._cam_slow_s += 1
+            if self._cam_slow_s == 5 and not self._cam_warned:
+                self._cam_warned = True
+                log.warning("la webcam ne fournit que %.0f i/s au lieu de %d (pièce sombre : la webcam allonge "
+                            "son temps de pose)", st.camera_fps, target)
+                self.message(f"Webcam limitée à {st.camera_fps:.0f} i/s : ajoutez de la lumière", 6.0)
+            return
+        self._cam_slow_s = 0
+        self._slow_s += 1
+        if self._slow_s == 3 and not self._force_fast:
+            self._force_fast = True
+            log.warning("garde-fou : traitements allégés (%.0f i/s pour %d demandées)", st.fps, target)
+            self.message("Traitements allégés pour garder une image fluide", 3.0)
+        elif self._slow_s >= 8 and target > 30:
+            self._slow_s = 0
+            log.warning("garde-fou : passage de %d à 30 i/s (%.0f i/s obtenues)", target, st.fps)
+            self.settings.set("camera.fps", 30)
+            self.settings.set("output.fps", 30)
+            self.message(f"{target} i/s trop lourd : passage en 30 i/s stables", 6.0)
+            self._event("settings_changed", "camera")
+            self.restart_camera()
+            if self.vcam.running:
+                self.set_virtual_camera(True)
 
     def _log_perf(self) -> None:
         """Bilan de performance dans le journal (toutes les 10 s) pour diagnostiquer une baisse d'images/s."""

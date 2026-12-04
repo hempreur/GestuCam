@@ -23,12 +23,12 @@ GESTURE_ROWS = [
 ]
 
 QUALITY = [  # libellé, (largeur, hauteur, i/s)
-    ("720p 30FPS", (1280, 720, 30)),
-    ("1080p 30FPS", (1920, 1080, 30)),
-    ("1080p 60FPS", (1920, 1080, 60)),
-    ("1440p 60FPS", (2560, 1440, 60)),
-    ("4K 30FPS", (3840, 2160, 30)),
-    ("4K 60FPS", (3840, 2160, 60)),
+    ("720p 30FPS · léger", (1280, 720, 30)),
+    ("1080p 30FPS · visio (recommandé)", (1920, 1080, 30)),
+    ("1080p 60FPS · lourd", (1920, 1080, 60)),
+    ("1440p 60FPS · très lourd", (2560, 1440, 60)),
+    ("4K 30FPS · enregistrement", (3840, 2160, 30)),
+    ("4K 60FPS · très lourd", (3840, 2160, 60)),
 ]
 RENDER = [("Auto", "balanced"), ("Qualité", "quality"), ("Économie", "eco")]
 
@@ -283,8 +283,13 @@ class HomePage(QWidget):
         self.t_beauty.toggled.connect(self._beauty)
         self.t_auto = ToggleSwitch()
         self.t_auto.toggled.connect(self._auto_light)
+        self.quality.setToolTip("Zoom, Teams et Meet utilisent au plus du 1080p 30 i/s : au-delà, "
+                                "l'ordinateur travaille plus sans que vos correspondants le voient.")
+        self.t_blur.setToolTip("Floute le décor derrière vous (calcul supplémentaire)")
+        self.t_beauty.setToolTip("Lisse légèrement la peau (calcul supplémentaire)")
+        self.t_auto.setToolTip("Mise au point, exposition et blancs gérés par la webcam elle-même (recommandé)")
         for i, (text, sw) in enumerate((("Arrière-plan flou", self.t_blur), ("Beauté visage", self.t_beauty),
-                                        ("Auto-exposition", self.t_auto)), start=2):
+                                        ("Caméra en automatique", self.t_auto)), start=2):
             grid.addWidget(label(text), i, 0)
             grid.addWidget(sw, i, 1, Qt.AlignRight)
         grid.setColumnStretch(1, 1)
@@ -329,8 +334,10 @@ class HomePage(QWidget):
         self.ctx.set("enhance_preset", "custom")
 
     def _auto_light(self, on: bool) -> None:
-        self.ctx.set("enhance.auto_light", on)
-        self.ctx.set("enhance.auto_wb", on)
+        """Mise au point, exposition et balance des blancs confiées à la webcam (matériel, sans calcul)."""
+        for k in ("autofocus", "auto_exposure", "auto_wb"):
+            self.ctx.set(f"hardware.{k}", on)
+        self.ctx.pipeline.apply_hardware()
 
     def _choose_filter(self, fid: str) -> None:
         self.ctx.set("image.filter", fid)
@@ -382,7 +389,7 @@ class HomePage(QWidget):
         self.g_state.setText("Activé" if self.g_toggle.isChecked() else "Désactivé")
         self.t_blur.setChecked(bool(s.get("image.bg_blur", False)))
         self.t_beauty.setChecked(float(s.get("enhance.skin", 0)) > 0.5)
-        self.t_auto.setChecked(bool(s.get("enhance.auto_light", True)))
+        self.t_auto.setChecked(all(bool(s.get(f"hardware.{k}", True)) for k in ("autofocus", "auto_exposure", "auto_wb")))
         for t in (self.g_toggle, self.t_blur, self.t_beauty, self.t_auto):
             t._pos = 1.0 if t.isChecked() else 0.0
             t.update()

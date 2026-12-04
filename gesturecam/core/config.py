@@ -15,7 +15,7 @@ from .paths import data_dir, default_photo_dir, default_video_dir, profiles_dir
 
 log = logging.getLogger(__name__)
 
-CONFIG_VERSION = 4
+CONFIG_VERSION = 5
 
 
 def default_config() -> dict:
@@ -68,7 +68,7 @@ def default_config() -> dict:
                      "auto_wb": True, "wb_temperature": 4600},
         "enhance": default_enhance(),
         "color": default_color(),
-        "enhance_preset": "natural",
+        "enhance_preset": "raw",
         "animations": {"enabled": True, "max_particles": 1500, "effects": {}, "custom": []},
         "capture": {
             "photo_dir": str(default_photo_dir()),
@@ -142,6 +142,20 @@ def migrate(raw: dict) -> dict:
         for k in ("swipe_distance", "swipe_time"):
             raw["gestures"].pop(k, None)
         raw["version"] = 4
+    if v < 5:
+        # l'image de la webcam telle quelle, sans retouche logicielle (les retouches restent disponibles)
+        from ..filters.enhance import PRESETS
+
+        raw["enhance"] = dict(PRESETS["raw"][1])
+        raw["color"] = dict(PRESETS["raw"][2])
+        raw["enhance_preset"] = "raw"
+        img = raw.setdefault("image", {})
+        img.update({"brightness": 0.0, "contrast": 0.0, "saturation": 0.0, "exposure": 0.0, "gamma": 1.0,
+                    "sharpness": 0.0, "filter": "none", "vignette": 0.0, "grain": 0.0, "bloom": 0.0})
+        # les anciens gestes de réglage pouvaient bloquer la mise au point en manuel (image floue)
+        hw = raw.setdefault("hardware", {})
+        hw.update({"autofocus": True, "auto_exposure": True, "auto_wb": True})
+        raw["version"] = 5
     return raw
 
 

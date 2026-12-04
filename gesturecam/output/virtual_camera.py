@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from typing import Callable
 
 import cv2
@@ -110,17 +111,30 @@ class VirtualCamera:
         self._status(True, f"Caméra virtuelle active : {self.device}")
         log.info("Caméra virtuelle démarrée (%s) %dx%d@%d", self.device, width, height, fps)
         try:
+            # cadence constante : les logiciels de visio reçoivent toujours `fps` images/s ; si le traitement
+            # a un raté, la dernière image est renvoyée au lieu de laisser un trou (image qui « saute »)
+            period = 1.0 / max(1, fps)
+            last = None
+            next_t = time.perf_counter()
             while not self._stop.is_set():
+                timeout = max(0.0, next_t - time.perf_counter())
                 try:
-                    frame = self._q.get(timeout=0.5)
+                    frame = self._q.get(timeout=timeout) if timeout > 0 else self._q.get_nowait()
+                    if frame is None:
+                        break
+                    if frame.shape[1] != width or frame.shape[0] != height:
+                        frame = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
+                    last = np.ascontiguousarray(frame)
+                    continue  # on attend l'échéance : une image fraîche arrivée entre-temps la remplace
                 except queue.Empty:
-                    continue
-                if frame is None:
-                    break
-                if frame.shape[1] != width or frame.shape[0] != height:
-                    frame = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
-                cam.send(np.ascontiguousarray(frame))
-                self.frames_sent += 1
+                    pass
+                now = time.perf_counter()
+                if last is not None:
+                    cam.send(last)
+                    self.frames_sent += 1
+                next_t += period
+                if now - next_t > period * 3:  # gros retard (PC en veille…) : on repart de maintenant
+                    next_t = now + period
         except Exception as e:
             self.error = f"Erreur caméra virtuelle : {e}"
             log.exception("caméra virtuelle")

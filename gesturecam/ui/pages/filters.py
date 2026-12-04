@@ -152,7 +152,7 @@ class FiltersPage(QWidget):
             self._add_active(f"Exposition manuelle : {s.get('hardware.exposure', 0.5):.2f}", "hardware.auto_exposure", True)
         if not s.get("hardware.auto_wb", True):
             self._add_active(f"Blancs manuels : {s.get('hardware.wb_temperature', 4600):.0f} K", "hardware.auto_wb", True)
-        preset = s.get("enhance_preset", "natural")
+        preset = s.get("enhance_preset", "raw")
         from ...filters.enhance import PRESETS
         self._add_active("Ambiance : " + (PRESETS[preset][0] if preset in PRESETS else "personnalisée"), "", None)
         if not self.active.count():

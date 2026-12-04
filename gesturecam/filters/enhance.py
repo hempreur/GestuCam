@@ -13,6 +13,10 @@ import numpy as np
 
 PRESETS: dict[str, tuple[str, dict, dict]] = {
     # id : (libellé, enhance, color)
+    "raw": ("Image d'origine de la caméra (recommandé)",
+            {"auto_light": False, "auto_light_strength": 0.7, "auto_wb": False, "denoise": 0,
+             "shadows": 0, "highlights": 0, "clarity": 0, "sharpen": 0, "skin": 0},
+            {"temperature": 0, "tint": 0, "hue": 0, "vibrance": 0, "red": 0, "green": 0, "blue": 0}),
     "natural": ("Naturel", {"auto_light": True, "auto_light_strength": 0.7, "auto_wb": True, "denoise": 45,
                             "shadows": 20, "highlights": 15, "clarity": 10, "sharpen": 25, "skin": 0},
                 {"temperature": 0, "tint": 0, "hue": 0, "vibrance": 10, "red": 0, "green": 0, "blue": 0}),
@@ -28,24 +32,23 @@ PRESETS: dict[str, tuple[str, dict, dict]] = {
     "lowlight": ("Basse lumière", {"auto_light": True, "auto_light_strength": 1.0, "auto_wb": True, "denoise": 85,
                                    "shadows": 55, "highlights": 10, "clarity": 5, "sharpen": 15, "skin": 10},
                  {"temperature": 4, "tint": 0, "hue": 0, "vibrance": 10, "red": 0, "green": 0, "blue": 0}),
-    "raw": ("Brut (aucune correction)", {"auto_light": False, "auto_light_strength": 0.7, "auto_wb": False, "denoise": 0,
-                                         "shadows": 0, "highlights": 0, "clarity": 0, "sharpen": 0, "skin": 0},
-            {"temperature": 0, "tint": 0, "hue": 0, "vibrance": 0, "red": 0, "green": 0, "blue": 0}),
 }
 
 
 def default_enhance() -> dict:
-    return dict(PRESETS["natural"][1])
+    return dict(PRESETS["raw"][1])
 
 
 def default_color() -> dict:
-    return dict(PRESETS["natural"][2])
+    return dict(PRESETS["raw"][2])
 
 
 class Enhancer:
     """Garde l'état temporel (débruitage, moyennes de lumière et de blancs)."""
 
     def __init__(self) -> None:
+        self._ident_checked = None
+        self._ident = False
         self._prev: np.ndarray | None = None
         self._gain = 1.0
         self._gamma = 1.0
@@ -88,7 +91,12 @@ class Enhancer:
 
         # 3) une seule LUT pour : blancs auto + température/teinte/RVB + lumière auto
         #    + ombres/hautes lumières + exposition/luminosité/contraste/gamma utilisateur
-        img = cv2.LUT(img, self._build_lut(enh, col, image, software_exposure))
+        lut = self._build_lut(enh, col, image, software_exposure)
+        if lut is not self._ident_checked:
+            self._ident_checked = lut
+            self._ident = bool(np.array_equal(lut.reshape(256, 3), np.repeat(np.arange(256, dtype=np.uint8)[:, None], 3, 1)))
+        if not self._ident:  # image d'origine : aucune retouche, aucune copie
+            img = cv2.LUT(img, lut)
 
         # 4) saturation (mélange avec le gris : rapide)
         s = float(image.get("saturation", 0))

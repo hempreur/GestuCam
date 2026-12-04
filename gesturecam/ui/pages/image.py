@@ -148,7 +148,7 @@ class ImagePage(QWidget):
         sl.addWidget(c)
 
         rs = QPushButton(icon("reset", size=16), " Réinitialiser l'image")
-        rs.clicked.connect(lambda: self._preset("natural", reset_light=True))
+        rs.clicked.connect(lambda: self._preset("raw", reset_light=True))
         sl.addWidget(rs)
         sl.addStretch()
 
@@ -224,7 +224,7 @@ class ImagePage(QWidget):
             cb.blockSignals(True)
             cb.setChecked(bool(s.get(key, True)))
             cb.blockSignals(False)
-        cur = s.get("enhance_preset", "natural")
+        cur = s.get("enhance_preset", "raw")
         for pid, b in self.pbtn.items():
             b.setChecked(pid == cur)
         self._sync_hw_checks()

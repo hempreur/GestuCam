@@ -179,7 +179,8 @@ def test_settings_migration_v1(tmp_path, monkeypatch):
                              "hardware": {"auto_exposure": False}}))
     s = Settings(p)
     assert s.get("camera.width") == 1920 and s.get("hardware.auto_exposure") is True
-    assert s.get("enhance.auto_light") is True and "temperature" in s.get("color")
+    # v5 : image d'origine de la caméra, sans retouche
+    assert s.get("enhance.auto_light") is False and s.get("enhance_preset") == "raw" and "temperature" in s.get("color")
 
 
 def test_background_blur_keeps_person_sharp():
