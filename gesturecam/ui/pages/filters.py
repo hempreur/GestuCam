@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton,
+    QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QListWidget, QListWidgetItem, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -75,16 +75,6 @@ class FiltersPage(QWidget):
         sl.setSpacing(12)
 
         c, l = card()
-        l.addWidget(label("Réglages d'image", "H2"))
-        self.adj: dict[str, LabeledSlider] = {}
-        for key, name, lo, hi, st, fmt, _d in ADJ:
-            sld = LabeledSlider(name, lo, hi, s.get(f"image.{key}", _d), st, fmt)
-            sld.valueChanged.connect(lambda v, k=key: ctx.set(f"image.{k}", v))
-            self.adj[key] = sld
-            l.addWidget(sld)
-        sl.addWidget(c)
-
-        c, l = card()
         l.addWidget(label("Effets visuels", "H2"))
         self.fx: dict[str, LabeledSlider] = {}
         for key, name, _d in FX:
@@ -95,25 +85,10 @@ class FiltersPage(QWidget):
         sl.addWidget(c)
 
         c, l = card()
-        l.addWidget(label("Réglages matériels", "H2"))
-        self.hw_info = label("", "Small", wrap=True)
-        l.addWidget(self.hw_info)
-        self.af = QCheckBox("Mise au point automatique")
-        self.af.toggled.connect(lambda v: self._hw("autofocus", v))
-        l.addWidget(self.af)
-        self.focus = LabeledSlider("Mise au point", 0, 1, s.get("hardware.focus", 0.5), 0.01, "{:.2f}")
-        self.focus.valueChanged.connect(lambda v: self._hw("focus", v))
-        l.addWidget(self.focus)
-        self.ae = QCheckBox("Exposition automatique")
-        self.ae.toggled.connect(lambda v: self._hw("auto_exposure", v))
-        l.addWidget(self.ae)
-        self.exp = LabeledSlider("Exposition matérielle", 0, 1, s.get("hardware.exposure", 0.5), 0.01, "{:.2f}")
-        self.exp.valueChanged.connect(lambda v: self._hw("exposure", v))
-        l.addWidget(self.exp)
-        drv = QPushButton(icon("settings", size=16), " Paramètres avancés du pilote")
-        drv.setToolTip("Ouvre la fenêtre de réglages DirectShow de la webcam (Windows)")
-        drv.clicked.connect(ctx.pipeline.open_driver_settings)
-        l.addWidget(drv)
+        l.addWidget(label("Lumière, couleurs et qualité de la webcam : écran « Image ».", "Small", wrap=True))
+        go = QPushButton(icon("camera", size=16), " Ouvrir les réglages d'image")
+        go.clicked.connect(lambda: self.window().go(3))
+        l.addWidget(go)
         sl.addWidget(c)
 
         c, l = card()
@@ -143,22 +118,6 @@ class FiltersPage(QWidget):
         self.ctx.set("image.filter", fid)
         self._refresh_active()
 
-    def _hw(self, key: str, value) -> None:
-        self.ctx.set(f"hardware.{key}", value)
-        p = self.ctx.pipeline
-        if key in ("autofocus", "auto_exposure"):
-            p.camera.set_property(key, bool(value))
-            if not value:
-                p.camera.set_property("focus" if key == "autofocus" else "exposure",
-                                      float(self.ctx.settings.get("hardware.focus" if key == "autofocus" else "hardware.exposure", 0.5)))
-        else:
-            if key == "focus" and self.ctx.settings.get("hardware.autofocus", True):
-                self.af.setChecked(False)
-            if key == "exposure" and self.ctx.settings.get("hardware.auto_exposure", True):
-                self.ae.setChecked(False)
-            p.camera.set_property(key, float(value))
-        self._refresh_active()
-
     def refresh(self) -> None:
         s = self.ctx.settings
         cur = s.get("image.filter", "none")
@@ -168,29 +127,9 @@ class FiltersPage(QWidget):
         self.fav.blockSignals(True)
         self.fav.setCurrentIndex(max(0, self.fav.findData(s.get("image.favorite_filter", "cinema"))))
         self.fav.blockSignals(False)
-        for key, *_r, d in ADJ:
-            self.adj[key].set_value(s.get(f"image.{key}", d))
         for key, _n, d in FX:
             self.fx[key].set_value(s.get(f"image.{key}", d))
-        for cb, key in ((self.af, "autofocus"), (self.ae, "auto_exposure")):
-            cb.blockSignals(True)
-            cb.setChecked(bool(s.get(f"hardware.{key}", True)))
-            cb.blockSignals(False)
-        self.focus.set_value(s.get("hardware.focus", 0.5))
-        self.exp.set_value(s.get("hardware.exposure", 0.5))
-        self.update_caps()
         self._refresh_active()
-
-    def update_caps(self) -> None:
-        caps = self.ctx.pipeline.camera.status.caps
-        self.af.setEnabled(caps.autofocus)
-        self.focus.setEnabled(caps.focus)
-        self.ae.setEnabled(caps.auto_exposure)
-        self.exp.setEnabled(caps.exposure)
-        missing = [n for n, ok in (("mise au point", caps.focus), ("exposition", caps.exposure)) if not ok]
-        self.hw_info.setText(
-            "Cette caméra ne permet pas de régler : " + ", ".join(missing) + ". L'exposition logicielle reste disponible."
-            if missing else "La caméra accepte les réglages de mise au point et d'exposition.")
 
     def _refresh_active(self) -> None:
         s = self.ctx.settings
@@ -211,6 +150,11 @@ class FiltersPage(QWidget):
             self._add_active(f"Mise au point manuelle : {s.get('hardware.focus', 0.5):.2f}", "hardware.autofocus", True)
         if not s.get("hardware.auto_exposure", True):
             self._add_active(f"Exposition manuelle : {s.get('hardware.exposure', 0.5):.2f}", "hardware.auto_exposure", True)
+        if not s.get("hardware.auto_wb", True):
+            self._add_active(f"Blancs manuels : {s.get('hardware.wb_temperature', 4600):.0f} K", "hardware.auto_wb", True)
+        preset = s.get("enhance_preset", "natural")
+        from ...filters.enhance import PRESETS
+        self._add_active("Ambiance : " + (PRESETS[preset][0] if preset in PRESETS else "personnalisée"), "", None)
         if not self.active.count():
             it = QListWidgetItem("Aucun effet actif")
             it.setData(256, None)
@@ -226,8 +170,10 @@ class FiltersPage(QWidget):
         if not d:
             return
         key, default = d
+        if not key:
+            return
         self.ctx.set(key, default)
-        if key in ("hardware.autofocus", "hardware.auto_exposure"):
+        if key in ("hardware.autofocus", "hardware.auto_exposure", "hardware.auto_wb"):
             self.ctx.pipeline.camera.set_property(key.split(".")[1], True)
         self.refresh()
 
@@ -241,17 +187,7 @@ class FiltersPage(QWidget):
 
     def on_frame(self, img, st) -> None:
         self.view.set_image(img)
-        if st.adjust:
-            self._refresh_from_gesture()
-
-    def _refresh_from_gesture(self) -> None:
-        s = self.ctx.settings
-        for key, *_r, d in ADJ:
-            if not self.adj[key].slider.isSliderDown():
-                self.adj[key].set_value(s.get(f"image.{key}", d))
 
     def on_event(self, kind: str, data) -> None:
         if kind == "settings_changed" and data in ("image", "adjust"):
             self.refresh()
-        elif kind == "camera" and data.state == "running":
-            self.update_caps()

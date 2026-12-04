@@ -20,6 +20,7 @@ import numpy as np
 from ..animations.library import AnimationEngine
 from ..camera.camera_engine import CameraEngine, CameraStatus
 from ..core.config import Settings
+from ..filters.enhance import Enhancer
 from ..filters.filters import FILTER_IDS, FILTER_NAMES, ImageProcessor
 from ..gestures.calibration import Calibrator
 from ..gestures.catalog import ACTION_BY_ID, ADJUST_PARAMS, gesture_label
@@ -73,6 +74,8 @@ class Pipeline:
         self.gestures = GestureEngine()
         self.viewport = Viewport()
         self.processor = ImageProcessor()
+        self.enhancer = Enhancer()
+        self.compare = False  # aperçu avant/après (aperçu seulement, jamais dans la sortie)
         self.animations = AnimationEngine()
         self.vcam = VirtualCamera(on_status=lambda ok, m: self._event("vcam", (ok, m)))
         self.recorder = Recorder()
@@ -121,7 +124,9 @@ class Pipeline:
     def _start_camera(self) -> None:
         c = self.settings.section("camera")
         src = self.source_override if self.source_override is not None else c.get("index", 0)
-        self.camera.start(src, int(c.get("width", 1280)), int(c.get("height", 720)), int(c.get("fps", 30)))
+        self.camera.start(src, int(c.get("width", 1920)), int(c.get("height", 1080)), int(c.get("fps", 30)),
+                          c.get("api", "dshow"), c.get("fourcc", "MJPG"))
+        self.enhancer.reset()
 
     def restart_camera(self) -> None:
         self._cmd("restart_camera")
@@ -168,14 +173,29 @@ class Pipeline:
     def apply_hardware(self) -> None:
         hw = self.settings.section("hardware")
         caps = self.camera.status.caps
+        cam = self.camera
+        if hw.get("autofocus", True) and hw.get("auto_exposure", True) and hw.get("auto_wb", True):
+            cam.set_property("reset_auto", True)  # tout automatique (corrige une webcam restée en manuel)
+            return
         if caps.autofocus:
-            self.camera.set_property("autofocus", bool(hw.get("autofocus", True)))
+            cam.set_property("autofocus", bool(hw.get("autofocus", True)))
         if caps.focus and not hw.get("autofocus", True):
-            self.camera.set_property("focus", float(hw.get("focus", 0.5)))
-        if caps.auto_exposure:
-            self.camera.set_property("auto_exposure", bool(hw.get("auto_exposure", True)))
-        if caps.exposure and not hw.get("auto_exposure", True):
-            self.camera.set_property("exposure", float(hw.get("exposure", 0.5)))
+            cam.set_property("focus", float(hw.get("focus", 0.5)))
+        if caps.exposure:
+            if hw.get("auto_exposure", True):
+                cam.set_property("auto_exposure", True)
+            else:
+                cam.set_property("exposure", float(hw.get("exposure", 0.5)))
+        if caps.white_balance:
+            if hw.get("auto_wb", True):
+                cam.set_property("auto_wb", True)
+            else:
+                cam.set_property("wb_temperature", float(hw.get("wb_temperature", 4600)))
+
+    def reset_camera_auto(self) -> None:
+        for k in ("autofocus", "auto_exposure", "auto_wb"):
+            self.settings.set(f"hardware.{k}", True)
+        self.camera.set_property("reset_auto", True)
 
     def open_driver_settings(self) -> None:
         self.camera.set_property("settings_dialog", True)
@@ -298,10 +318,10 @@ class Pipeline:
         self.viewport.update(dt)
         out = self.viewport.render(frame, ow, oh)
 
-        # --- réglages et filtres
+        # --- amélioration d'image, couleurs et filtres
         img = s.section("image")
-        sw_exposure = not self.camera.status.caps.exposure
-        out = self.processor.adjust(out, img, sw_exposure)
+        before = out.copy() if self.compare and self.on_frame else None
+        out = self.enhancer.process(out, s.section("enhance"), s.section("color"), img, dt, True)
         out = self.processor.apply_filter(out, img.get("filter", "none"), float(img.get("filter_strength", 1.0)))
         out = self.processor.post(out, img)
 
@@ -340,6 +360,8 @@ class Pipeline:
                 draw_hud(preview, info)
             elif info.get("big"):
                 draw_hud(preview, {"big": info["big"]})
+            if before is not None:
+                self._draw_compare(preview, before)
             if self._photo_flash > 0:
                 self._photo_flash = max(0.0, self._photo_flash - dt * 3)
             st = self.stats
@@ -362,6 +384,17 @@ class Pipeline:
 
         # --- fin d'apprentissage / calibration
         self._check_learning_and_calibration()
+
+    @staticmethod
+    def _draw_compare(preview: np.ndarray, before: np.ndarray) -> None:
+        h, w = preview.shape[:2]
+        half = w // 2
+        preview[:, :half] = before[:, :half]
+        cv2.line(preview, (half, 0), (half, h), (255, 255, 255), 2, cv2.LINE_AA)
+        s = h / 720
+        for text, x in (("AVANT", int(20 * s)), ("APRES", half + int(20 * s))):
+            cv2.putText(preview, text, (x, h - int(24 * s)), cv2.FONT_HERSHEY_DUPLEX, 0.8 * s, (0, 0, 0), 4, cv2.LINE_AA)
+            cv2.putText(preview, text, (x, h - int(24 * s)), cv2.FONT_HERSHEY_DUPLEX, 0.8 * s, (255, 255, 255), 1, cv2.LINE_AA)
 
     def _hud_info(self, state: GestureState, now: float) -> dict:
         s = self.settings

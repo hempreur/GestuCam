@@ -2,7 +2,9 @@
 
 **Webcam intelligente pilotée par les gestes des mains, avec animations « façon FaceTime » intégrées au flux vidéo.**
 
-Zoomez, cadrez, prenez des photos, lancez un enregistrement, changez de filtre ou déclenchez des feux d'artifice… sans toucher la souris. L'image finale (zoom + filtres + animations) est envoyée à une **caméra virtuelle** utilisable dans Zoom, Teams, Discord, Google Meet, OBS ou votre navigateur.
+GestureCam ajoute à Windows une webcam nommée **« GestureCam »**, reconnue par Zoom, Teams, Discord, Google Meet, OBS, Skype et les navigateurs.
+
+Zoomez, cadrez, prenez des photos, lancez un enregistrement, changez de filtre ou déclenchez des feux d'artifice… sans toucher la souris. L'image finale (zoom + filtres + animations) est envoyée à la webcam virtuelle **GestureCam**, utilisable dans Zoom, Teams, Discord, Google Meet, OBS ou votre navigateur.
 
 Tout le traitement est local : aucune image ne quitte votre ordinateur.
 
@@ -37,8 +39,10 @@ Tout le traitement est local : aucune image ne quitte votre ordinateur.
 | **Réglages par geste** | Mode réglage (cornes) : luminosité, contraste, saturation, exposition (matérielle si possible), mise au point (si la webcam le permet) |
 | **Animations** | 15 effets 2D/3D originaux en 7 catégories (AMOUR, FESTIF, FUN, MAGIC, GAMING, CINÉMATIQUE, PERSONNALISÉ), import de vos propres images PNG |
 | **Bibliothèque** | Prévisualisation animée, activation, durée, taille, intensité, vitesse, couleurs, association à un geste, profils d'effets (enregistrer, charger, exporter, importer) |
+| **Qualité d'image** | Lumière automatique (corrige une image sombre), balance des blancs automatique, réduction du bruit (temporelle + couleur), ombres / hautes lumières, clarté, netteté, lissage de la peau, comparaison avant/après, ambiances prêtes à l'emploi |
+| **Couleurs** | Température, teinte, saturation, vibrance, rouge/vert/bleu, décalage de teinte ; réglages matériels de la webcam (exposition, mise au point, balance des blancs) |
 | **Filtres** | 16 filtres (Cinéma, Noir & blanc, Film noir, Sépia, Vintage, Chaud, Froid, Cyberpunk, Rêve, Néon, Pop art, BD, Crayon, Thermique, Pixel, Négatif), intensité réglable, vignette, grain, bloom, netteté, gamma |
-| **Caméra virtuelle** | Sortie via OBS Virtual Camera ou Unity Capture (pyvirtualcam), avec zoom, filtres et animations intégrés |
+| **Caméra virtuelle** | Webcam native « GestureCam » (pilote DirectShow intégré), ou OBS Virtual Camera / Unity Capture en alternative ; zoom, filtres et animations intégrés |
 | **Captures** | Photo (JPEG/PNG/WebP, retardateur), vidéo (MP4/MKV H.264, WebM VP9, AVI MJPEG via FFmpeg), dossiers au choix, historique avec vignettes |
 | **Fiabilité** | Lissage One Euro, stabilisation, détection de maintien, temporisation, hystérésis du pincement, mode gaucher/droitier, calibration |
 | **Windows** | Démarrage automatique, zone de notification, installateur, exécutable `.exe` |
@@ -61,8 +65,8 @@ Tout le traitement est local : aucune image ne quitte votre ordinateur.
 
 Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** du dépôt et prenez la dernière version :
 
-- **`GestureCam-Setup-1.0.0.exe`** : installateur (menu Démarrer, raccourci Bureau, désinstallation) ;
-- **`GestureCam-Windows-portable.zip`** : version portable, à décompresser puis lancer `GestureCam.exe`.
+- **`GestureCam-Setup-1.1.0.exe`** (recommandé) : installateur. Il installe aussi la webcam **GestureCam** dans Windows (autorisation administrateur demandée une fois) ;
+- **`GestureCam-Windows-portable.zip`** : version portable, à décompresser puis lancer `GestureCam.exe` ; installez ensuite la webcam via **Paramètres → Installer la webcam GestureCam**.
 
 Ces fichiers sont construits automatiquement sur une machine Windows par GitHub Actions à chaque mise à jour (`.github/workflows/build-windows.yml`), après les tests et un autodiagnostic de l'exécutable. Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » car l'exécutable n'est pas signé : cliquez **Informations complémentaires → Exécuter quand même**.
 
@@ -89,7 +93,7 @@ launch.bat --minimized      :: démarre réduit dans la zone de notification
 
 ### Avec l'exécutable
 
-Si vous avez généré (ou reçu) `dist\GestureCam\`, lancez `GestureCam.exe`. Avec l'installateur `GestureCam-Setup-1.0.0.exe`, suivez simplement l'assistant.
+Si vous avez généré (ou reçu) `dist\GestureCam\`, lancez `GestureCam.exe`. Avec l'installateur `GestureCam-Setup-1.1.0.exe`, suivez simplement l'assistant.
 
 ---
 
@@ -159,9 +163,23 @@ Toutes les formes sont générées par le programme (aucune ressource Apple). Le
 
 ## Caméra virtuelle
 
-GestureCam envoie l'image **finale** (zoom, cadrage, filtres, animations) à un pilote de caméra virtuelle grâce à la bibliothèque [pyvirtualcam](https://github.com/letmaik/pyvirtualcam). Deux pilotes sont pris en charge :
+GestureCam envoie l'image **finale** (zoom, cadrage, filtres, animations) à une webcam virtuelle.
 
-### Option 1 — OBS Virtual Camera (recommandée)
+### Webcam « GestureCam » (recommandée)
+
+GestureCam fournit son propre pilote : une webcam nommée **« GestureCam »** apparaît dans la liste des caméras de tous les logiciels qui utilisent les webcams Windows (DirectShow) : Zoom, Microsoft Teams, Discord, Google Meet et autres sites dans Chrome, Edge ou Firefox, OBS Studio, Skype, etc.
+
+1. **Installateur** : la webcam est installée automatiquement. **Version portable ou sources** : **Paramètres → Sortie & caméra virtuelle → Installer la webcam GestureCam** (une fenêtre d'autorisation administrateur s'ouvre une seule fois).
+2. Cliquez **Caméra virtuelle** dans GestureCam.
+3. Dans votre logiciel de visio, choisissez la webcam **« GestureCam »**. Si le logiciel était déjà ouvert, redémarrez-le pour qu'il voie la nouvelle webcam.
+
+Le pilote est basé sur [Softcam](https://github.com/tshino/softcam) (licence MIT), adapté et compilé automatiquement pour GestureCam en 64 et 32 bits. La construction automatique vérifie qu'une application tierce voit « GestureCam » et reçoit bien ses images.
+
+Désinstallation : **Paramètres → Désinstaller**, ou désinstallation de GestureCam depuis Windows.
+
+Les deux pilotes ci-dessous restent disponibles en alternative (**Paramètres → Pilote**), grâce à [pyvirtualcam](https://github.com/letmaik/pyvirtualcam).
+
+### Option 1 — OBS Virtual Camera
 
 1. Installez [OBS Studio](https://obsproject.com/download) (version 26 ou plus) — ou lancez `tools\install_virtualcam.bat` et choisissez 1 (installation via `winget`).
 2. Si GestureCam affiche « Aucun pilote de caméra virtuelle détecté » : ouvrez OBS une fois, cliquez **Démarrer la caméra virtuelle**, puis **Arrêter** et fermez OBS.
@@ -187,6 +205,19 @@ Ajoutez une source **Périphérique de capture vidéo** et sélectionnez « Unit
 - **Activer la caméra virtuelle au démarrage** : pratique avec le démarrage automatique.
 
 ---
+
+## Qualité d'image et couleurs
+
+Écran **Image** :
+
+- **Ambiances** : Naturel (par défaut), Lumineux, Chaleureux, Studio, Basse lumière, Brut.
+- **Amélioration automatique** : lumière automatique (éclaircit une image sombre sans brûler les blancs), blancs automatiques, réduction du bruit, netteté, clarté, lissage de la peau.
+- **Lumière** : exposition, luminosité, contraste, ombres, hautes lumières, gamma.
+- **Couleur** : température (froid ↔ chaud), teinte (vert ↔ magenta), saturation, vibrance, rouge, vert, bleu, décalage de teinte.
+- **Webcam (matériel)** : mise au point, exposition et balance des blancs de la webcam elle-même (si elle le permet), **Tout en automatique**, et **Pilote…** pour les réglages du fabricant (gain, contre-jour, anti-scintillement 50 Hz).
+- **Comparer avant / après** : coupe l'aperçu en deux pour juger l'effet des réglages.
+
+Pour la meilleure qualité : **Paramètres → Caméra** en **1920×1080**, format **MJPG** (le défaut), sortie 1280×720. Si l'image reste sombre, cliquez **Tout en automatique** dans l'écran Image : une webcam restée en exposition manuelle (y compris par un autre logiciel) repasse en automatique.
 
 ## Photos et vidéos
 
@@ -224,7 +255,7 @@ build_exe.bat
 
 Résultat : `dist\GestureCam\GestureCam.exe` (dossier complet à distribuer, modèle de main inclus).
 
-Installateur (optionnel) : installez [Inno Setup 6](https://jrsoftware.org/isinfo.php), ouvrez `installer\gesturecam.iss` et compilez → `dist\GestureCam-Setup-1.0.0.exe`.
+Installateur (optionnel) : installez [Inno Setup 6](https://jrsoftware.org/isinfo.php), ouvrez `installer\gesturecam.iss` et compilez → `dist\GestureCam-Setup-1.1.0.exe`.
 
 Vérification : `GestureCam.exe --selftest` affiche un diagnostic (MediaPipe, modèle, pipeline, animations, photo, vidéo, pilote de caméra virtuelle).
 
@@ -304,7 +335,7 @@ Les tests couvrent : la reconnaissance des 13 formes de main (main droite et gau
 
 ## Limites connues
 
-- **Nom du périphérique** : la caméra virtuelle apparaît sous le nom du pilote (« OBS Virtual Camera » ou « Unity Video Capture »), pas « GestureCam ». Créer une webcam portant ce nom exigerait un pilote Windows signé dédié, hors du périmètre de cette version.
+- La webcam « GestureCam » est un périphérique DirectShow : elle est reconnue par la très grande majorité des logiciels, mais l'application **Caméra** de Windows 11 (qui ne liste que les caméras Media Foundation) ne l'affiche pas.
 - **Unity Capture** n'est plus reconnu comme source par OBS Studio 29.1 et suivants ; il fonctionne dans les autres applications.
 - Mise au point et exposition matérielles dépendent de la webcam et de son pilote.
 - Les gestes personnalisés appris concernent une seule main.

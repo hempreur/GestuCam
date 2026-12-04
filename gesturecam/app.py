@@ -64,12 +64,14 @@ def selftest() -> int:
         return f"{p.name} chargé, {len(hands)} main sur image vide"
 
     def _vcam():
-        import pyvirtualcam
+        from .output.virtual_camera import VirtualCamera
 
         try:
-            with pyvirtualcam.Camera(640, 360, 30, fmt=pyvirtualcam.PixelFormat.BGR) as cam:
-                cam.send(np.zeros((360, 640, 3), np.uint8))
-                return f"pilote détecté : {cam.device}"
+            cam = VirtualCamera()._open(640, 360, 30, "auto")
+            cam.send(np.zeros((360, 640, 3), np.uint8))
+            name = getattr(cam, "device", "")
+            cam.close()
+            return f"pilote détecté : {name}"
         except Exception as e:
             raise RuntimeError(f"aucun pilote de caméra virtuelle ({e})")
 

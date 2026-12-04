@@ -22,13 +22,14 @@ from .pages.captures import CapturesPage
 from .pages.filters import FiltersPage
 from .pages.gestures import GesturesPage
 from .pages.home import HomePage
+from .pages.image import ImagePage
 from .pages.settings import SettingsPage
 from .widgets import label
 
 log = logging.getLogger(__name__)
 
-NAV = [("home", "Accueil"), ("hand", "Gestes"), ("sparkles", "Animations"), ("filters", "Filtres"),
-       ("gallery", "Captures"), ("settings", "Paramètres")]
+NAV = [("home", "Accueil"), ("hand", "Gestes"), ("sparkles", "Animations"), ("camera", "Image"),
+       ("filters", "Filtres"), ("gallery", "Captures"), ("settings", "Paramètres")]
 
 
 class MainWindow(QMainWindow):
@@ -114,8 +115,8 @@ class MainWindow(QMainWindow):
         main.addWidget(top)
 
         self.stack = QStackedWidget()
-        self.pages = [HomePage(ctx), GesturesPage(ctx), AnimationsPage(ctx), FiltersPage(ctx), CapturesPage(ctx),
-                      SettingsPage(ctx)]
+        self.pages = [HomePage(ctx), GesturesPage(ctx), AnimationsPage(ctx), ImagePage(ctx), FiltersPage(ctx),
+                      CapturesPage(ctx), SettingsPage(ctx)]
         for p in self.pages:
             self.stack.addWidget(p)
         main.addWidget(self.stack, 1)
@@ -136,7 +137,7 @@ class MainWindow(QMainWindow):
         self._toast_timer.timeout.connect(self.toast_lbl.hide)
         self._progress: QProgressDialog | None = None
         self._setup_tray()
-        self.go(int(ctx.settings.get("ui.last_page", 0)) if 0 <= int(ctx.settings.get("ui.last_page", 0)) < 6 else 0)
+        self.go(int(ctx.settings.get("ui.last_page", 0)) if 0 <= int(ctx.settings.get("ui.last_page", 0)) < len(NAV) else 0)
         self._update_profile_chip()
         QTimer.singleShot(400, self._check_model)
 
@@ -196,7 +197,7 @@ class MainWindow(QMainWindow):
         elif kind == "vcam":
             ok, msg = data
             self._chip(self.chip_vcam, "Caméra virtuelle : on" if ok else "Caméra virtuelle : off", "ChipOn" if ok else "Chip")
-            if not ok and "Aucun pilote" in msg:
+            if not ok and "Aucune webcam virtuelle" in msg:
                 QMessageBox.warning(self, "Caméra virtuelle", msg)
         elif kind == "photo":
             self.toast("Photo enregistrée")
@@ -284,7 +285,7 @@ class MainWindow(QMainWindow):
         else:
             self.ctx.pipeline.tracker.reload()
             self.toast("Modèle installé")
-            self.pages[5].refresh()
+            self.pages[-1].refresh()
 
     # ------------------------------------------------------------ zone de notification
     def _setup_tray(self) -> None:

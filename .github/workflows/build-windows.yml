@@ -9,7 +9,42 @@ permissions:
   contents: write
 
 jobs:
+  vcam-driver:
+    # Webcam virtuelle native « GestureCam » : Softcam (MIT) adaptée, compilée en 64 et 32 bits
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: tshino/softcam
+          ref: fa38d892bd931b761588f9b7641ba49f006953f0
+          path: softcam
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: microsoft/setup-msbuild@v2
+      - name: Personnalisation (nom GestureCam, identifiant propre)
+        run: python tools/patch_softcam.py softcam
+      - name: Compilation x64 et x86
+        working-directory: softcam
+        run: |
+          msbuild softcam.sln /m /t:softcam /p:Configuration=Release /p:Platform=x64
+          msbuild softcam.sln /m /t:softcam /p:Configuration=Release /p:Platform=Win32
+      - name: Rassemblement
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vcam/x64, vcam/x86 | Out-Null
+          Copy-Item softcam/dist/bin/x64/softcam.dll vcam/x64/GestureCamVirtualCam.dll
+          Copy-Item softcam/dist/bin/Win32/softcam.dll vcam/x86/GestureCamVirtualCam.dll
+          Copy-Item softcam/LICENSE vcam/LICENSE-softcam.txt
+          Get-ChildItem -Recurse vcam
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vcam-driver
+          path: vcam
+
   windows:
+    needs: vcam-driver
     runs-on: windows-latest
     env:
       GESTURECAM_HOME: ${{ github.workspace }}\gchome
@@ -21,6 +56,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vcam-driver
+          path: assets/vcam
 
       - name: Dépendances
         run: |
@@ -43,6 +83,13 @@ jobs:
           if ($log -notmatch "\[OK\]\s+Pipeline") { throw "Pipeline en échec" }
           $global:LASTEXITCODE = 0
 
+      - name: Webcam GestureCam vue par une application tierce
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          regsvr32 /s "$PWD\assets\vcam\x64\GestureCamVirtualCam.dll"
+          python tools/ci_vcam_test.py
+
       - name: Construction de GestureCam.exe
         run: pyinstaller gesturecam.spec --noconfirm --clean
 
@@ -58,9 +105,11 @@ jobs:
           if ($log -notmatch "\[OK\]\s+Pipeline") { throw "Pipeline en échec dans l'exécutable" }
           $global:LASTEXITCODE = 0
 
-      - name: Archive portable
+      - name: Archives (portable + pilote)
         shell: pwsh
-        run: Compress-Archive -Path dist\GestureCam -DestinationPath dist\GestureCam-Windows-portable.zip
+        run: |
+          Compress-Archive -Path dist\GestureCam -DestinationPath dist\GestureCam-Windows-portable.zip
+          Compress-Archive -Path assets\vcam\* -DestinationPath dist\GestureCam-VirtualCam-driver.zip
 
       - name: Installateur (Inno Setup)
         shell: pwsh
@@ -76,6 +125,9 @@ jobs:
           path: |
             dist/GestureCam-Setup-*.exe
             dist/GestureCam-Windows-portable.zip
+            dist/GestureCam-VirtualCam-driver.zip
+            vcam_received.png
+          if-no-files-found: warn
 
       - name: Publication (Releases)
         if: github.ref == 'refs/heads/main'
@@ -83,7 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.0.0-build${{ github.run_number }}"
-          gh release create $tag dist/GestureCam-Setup-1.0.0.exe dist/GestureCam-Windows-portable.zip `
+          $tag = "v1.1.0-build${{ github.run_number }}"
+          gh release create $tag dist/GestureCam-Setup-1.1.0.exe dist/GestureCam-Windows-portable.zip dist/GestureCam-VirtualCam-driver.zip `
             --title "GestureCam pour Windows (build ${{ github.run_number }})" `
-            --notes "Installateur : GestureCam-Setup-1.0.0.exe. Version portable : décompressez le .zip et lancez GestureCam.exe. Caméra virtuelle : voir README."
+            --notes "Installateur (recommandé, installe aussi la webcam GestureCam) : GestureCam-Setup-1.1.0.exe. Version portable : décompressez le .zip, lancez GestureCam.exe puis Paramètres > Installer la webcam GestureCam." --latest

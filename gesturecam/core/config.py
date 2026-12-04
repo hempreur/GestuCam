@@ -9,18 +9,20 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from ..filters.enhance import default_color, default_enhance
 from ..gestures.catalog import default_bindings
 from .paths import data_dir, default_photo_dir, default_video_dir, profiles_dir
 
 log = logging.getLogger(__name__)
 
-CONFIG_VERSION = 1
+CONFIG_VERSION = 2
 
 
 def default_config() -> dict:
     return {
         "version": CONFIG_VERSION,
-        "camera": {"index": 0, "width": 1280, "height": 720, "fps": 30, "mirror": True},
+        "camera": {"index": 0, "width": 1920, "height": 1080, "fps": 30, "mirror": True, "api": "dshow",
+                   "fourcc": "MJPG"},
         "output": {"width": 1280, "height": 720, "fps": 30},
         "virtual_camera": {"start_on_launch": False, "backend": "auto", "include_hud": False},
         "tracking": {
@@ -61,7 +63,11 @@ def default_config() -> dict:
             "grain": 0.0,
             "bloom": 0.0,
         },
-        "hardware": {"autofocus": True, "focus": 0.5, "auto_exposure": True, "exposure": 0.5},
+        "hardware": {"autofocus": True, "focus": 0.5, "auto_exposure": True, "exposure": 0.5,
+                     "auto_wb": True, "wb_temperature": 4600},
+        "enhance": default_enhance(),
+        "color": default_color(),
+        "enhance_preset": "natural",
         "animations": {"enabled": True, "max_particles": 1500, "effects": {}, "custom": []},
         "capture": {
             "photo_dir": str(default_photo_dir()),
@@ -88,6 +94,22 @@ def deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
+def migrate(raw: dict) -> dict:
+    """Met à niveau un fichier de paramètres d'une version précédente."""
+    v = int(raw.get("version", 1))
+    if v < 2:
+        cam = raw.setdefault("camera", {})
+        # v1 capturait en 1280x720 : la capture 1080p réduite en 720p donne une image bien plus fine
+        if cam.get("width") == 1280 and cam.get("height") == 720:
+            cam["width"], cam["height"] = 1920, 1080
+        # v1 pouvait laisser la webcam en exposition manuelle : on repart en automatique
+        hw = raw.setdefault("hardware", {})
+        hw["auto_exposure"] = True
+        hw["autofocus"] = True
+        raw["version"] = 2
+    return raw
+
+
 class Settings:
     """Paramètres thread-safe avec accès par chemin pointé ("camera.fps")."""
 
@@ -104,6 +126,7 @@ class Settings:
             return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = migrate(raw)
             with self._lock:
                 self.data = deep_merge(default_config(), raw)
                 # nouveaux gestes ajoutés dans une version ultérieure

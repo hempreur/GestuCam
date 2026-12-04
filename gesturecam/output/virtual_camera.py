@@ -14,7 +14,12 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-BACKENDS = {"auto": "Automatique", "obs": "OBS Virtual Camera", "unitycapture": "Unity Capture"}
+BACKENDS = {
+    "auto": "Automatique (GestureCam si installée)",
+    "gesturecam": "Webcam GestureCam (native)",
+    "obs": "OBS Virtual Camera",
+    "unitycapture": "Unity Capture",
+}
 
 
 class VirtualCamera:
@@ -77,20 +82,25 @@ class VirtualCamera:
             except Exception:
                 log.exception("statut caméra virtuelle")
 
+    def _open(self, width: int, height: int, fps: int, backend: str):
+        from . import native_vcam
+
+        if backend == "gesturecam" or (backend == "auto" and native_vcam.is_registered()):
+            return native_vcam.NativeCamera(width, height, fps)
+        import pyvirtualcam
+
+        return pyvirtualcam.Camera(width, height, fps, fmt=pyvirtualcam.PixelFormat.BGR,
+                                   backend=None if backend == "auto" else backend)
+
     def _run(self, width: int, height: int, fps: int, backend: str) -> None:
+        width -= width % 4
+        height -= height % 4
         try:
-            import pyvirtualcam
-        except Exception as e:
-            self.error = f"pyvirtualcam n'est pas installé : {e}"
-            self._status(False, self.error)
-            return
-        try:
-            cam = pyvirtualcam.Camera(width, height, fps, fmt=pyvirtualcam.PixelFormat.BGR,
-                                      backend=None if backend == "auto" else backend)
+            cam = self._open(width, height, fps, backend)
         except Exception as e:
             self.error = (
-                "Aucun pilote de caméra virtuelle détecté. Installez OBS Studio (≥ 26) ou Unity Capture "
-                f"— voir le README, section « Caméra virtuelle ». Détail : {e}"
+                "Aucune webcam virtuelle disponible. Installez la webcam GestureCam (Paramètres → "
+                f"Caméra virtuelle → Installer) ou OBS Studio. Détail : {e}"
             )
             log.error(self.error)
             self._status(False, self.error)

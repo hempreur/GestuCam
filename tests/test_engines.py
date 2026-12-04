@@ -134,3 +134,49 @@ def test_settings_and_profiles(tmp_path, monkeypatch):
     (tmp_path / "s.json").write_text("{corrompu")
     s3 = Settings(tmp_path / "s.json")
     assert s3.get("camera.fps") == 30
+
+
+def test_enhancer_brightens_dark_image_and_reduces_noise():
+    from gesturecam.filters.enhance import PRESETS, Enhancer
+
+    rng = np.random.default_rng(1)
+    base = np.full((360, 640, 3), 40, np.uint8)
+    _n, enh, col = PRESETS["natural"]
+    e = Enhancer()
+    for _ in range(40):
+        noisy = np.clip(base + rng.normal(0, 6, base.shape), 0, 255).astype(np.uint8)
+        out = e.process(noisy, enh, col, {}, 1 / 30)
+    assert out.mean() > 70, "une image sombre doit être éclaircie"
+    flat = out.astype(np.float32)
+    assert flat.std() < 6 * (out.mean() / 40), "le bruit ne doit pas être amplifié autant que la lumière"
+    raw = Enhancer().process(noisy, PRESETS["raw"][1], PRESETS["raw"][2], {}, 1 / 30)
+    assert np.array_equal(raw, noisy), "le préréglage Brut ne modifie pas l'image"
+
+
+def test_enhancer_white_balance_and_color_controls():
+    from gesturecam.filters.enhance import Enhancer
+
+    img = np.zeros((180, 320, 3), np.uint8)
+    img[:] = (170, 120, 90)  # dominante bleue
+    e = Enhancer()
+    enh = {"auto_light": False, "auto_wb": True}
+    for _ in range(60):
+        out = e.process(img, enh, {}, {}, 1 / 30)
+    m = out.reshape(-1, 3).mean(0)
+    assert m[0] - m[2] < (170 - 90) * 0.6, "la balance des blancs réduit la dominante"
+    warm = Enhancer().process(img, {"auto_light": False, "auto_wb": False}, {"temperature": 80}, {}, 1 / 30)
+    assert warm[..., 2].mean() > img[..., 2].mean() and warm[..., 0].mean() < img[..., 0].mean()
+    hue = Enhancer().process(img, {"auto_light": False, "auto_wb": False}, {"hue": 120}, {}, 1 / 30)
+    assert not np.array_equal(hue, img)
+
+
+def test_settings_migration_v1(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("GESTURECAM_HOME", str(tmp_path))
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"version": 1, "camera": {"width": 1280, "height": 720},
+                             "hardware": {"auto_exposure": False}}))
+    s = Settings(p)
+    assert s.get("camera.width") == 1920 and s.get("hardware.auto_exposure") is True
+    assert s.get("enhance.auto_light") is True and "temperature" in s.get("color")

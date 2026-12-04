@@ -133,6 +133,10 @@ class HomePage(QWidget):
             self.filter_combo.addItem(name, fid)
         self.filter_combo.currentIndexChanged.connect(lambda _: ctx.set("image.filter", self.filter_combo.currentData()))
         l.addWidget(self.filter_combo)
+        self.auto_light = QCheckBox("Lumière et couleurs automatiques")
+        self.auto_light.setToolTip("Corrige automatiquement une image sombre et les couleurs (écran Image pour affiner)")
+        self.auto_light.toggled.connect(self._auto_toggled)
+        l.addWidget(self.auto_light)
         self.sliders = {}
         for key, name in (("brightness", "Luminosité"), ("contrast", "Contraste"), ("saturation", "Saturation")):
             sld = LabeledSlider(name, -100, 100, s.get(f"image.{key}", 0))
@@ -198,8 +202,15 @@ class HomePage(QWidget):
         self.ctx.set("camera.index", int(self.cam_combo.currentData()))
         self.ctx.pipeline.restart_camera()
 
+    def _auto_toggled(self, on: bool) -> None:
+        self.ctx.set("enhance.auto_light", on)
+        self.ctx.set("enhance.auto_wb", on)
+
     def refresh(self) -> None:
         s = self.ctx.settings
+        self.auto_light.blockSignals(True)
+        self.auto_light.setChecked(bool(s.get("enhance.auto_light", True)))
+        self.auto_light.blockSignals(False)
         self.filter_combo.blockSignals(True)
         self.filter_combo.setCurrentIndex(max(0, self.filter_combo.findData(s.get("image.filter", "none"))))
         self.filter_combo.blockSignals(False)

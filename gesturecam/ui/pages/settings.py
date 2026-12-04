@@ -1,6 +1,7 @@
 """PARAMÈTRES : caméra, résolution, fréquence, détection, performances, caméra virtuelle, préférences."""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QGridLayout, QHBoxLayout, QMessageBox, QPushButton, QScrollArea,
     QVBoxLayout, QWidget,
@@ -54,7 +55,18 @@ class SettingsPage(QWidget):
         for x in FPS:
             self.cfps.addItem(f"{x} i/s", x)
         f.addRow("Fréquence d'images", self.cfps)
+        self.api = QComboBox()
+        self.api.addItem("DirectShow (recommandé, réglages matériels)", "dshow")
+        self.api.addItem("Media Foundation (traitement d'image Windows)", "msmf")
+        f.addRow("Pilote vidéo", self.api)
+        self.fourcc = QComboBox()
+        self.fourcc.addItem("MJPG (fluide, recommandé)", "MJPG")
+        self.fourcc.addItem("YUY2 (non compressé, plus lent)", "YUY2")
+        self.fourcc.addItem("Automatique", "auto")
+        f.addRow("Format du flux", self.fourcc)
         l.addLayout(f)
+        l.addWidget(label("Astuce qualité : capturez en 1920×1080, la sortie 1280×720 sera nettement plus fine. "
+                          "Les réglages de lumière et de couleur sont dans l'écran « Image ».", "Small", wrap=True))
         self.mirror = QCheckBox("Image miroir (comme un reflet)")
         l.addWidget(self.mirror)
         r = QHBoxLayout()
@@ -91,6 +103,18 @@ class SettingsPage(QWidget):
         l.addWidget(self.vc_hud)
         self.vc_status = label("Caméra virtuelle inactive", "Small", wrap=True)
         l.addWidget(self.vc_status)
+        self.native_lbl = label("", "Small", wrap=True)
+        l.addWidget(self.native_lbl)
+        nr = QHBoxLayout()
+        self.native_btn = QPushButton(icon("camera", size=16), " Installer la webcam GestureCam")
+        self.native_btn.setToolTip("Ajoute à Windows une webcam nommée « GestureCam », visible dans tous les logiciels "
+                                   "(droits administrateur demandés une seule fois)")
+        self.native_btn.clicked.connect(self._install_native)
+        nr.addWidget(self.native_btn)
+        self.native_rm = QPushButton("Désinstaller")
+        self.native_rm.clicked.connect(self._uninstall_native)
+        nr.addWidget(self.native_rm)
+        l.addLayout(nr)
         r = QHBoxLayout()
         ap = QPushButton("Appliquer la sortie")
         ap.clicked.connect(self._apply_output)
@@ -100,8 +124,8 @@ class SettingsPage(QWidget):
         self.vc_btn.clicked.connect(lambda: ctx.pipeline.set_virtual_camera(not ctx.pipeline.vcam.running))
         r.addWidget(self.vc_btn)
         l.addLayout(r)
-        l.addWidget(label("Dans Zoom, Teams, Discord, Meet ou OBS, choisissez « OBS Virtual Camera » (ou « Unity Video "
-                          "Capture ») comme webcam. Installation détaillée dans le README.", "Small", wrap=True))
+        l.addWidget(label("Dans Zoom, Teams, Discord, Meet, OBS ou votre navigateur, choisissez la webcam « GestureCam ». "
+                          "Démarrez d'abord la caméra virtuelle ici, puis sélectionnez-la dans le logiciel.", "Small", wrap=True))
         grid.addWidget(c, 0, 1)
 
         # ---------------------------------------------------------------- détection
@@ -217,6 +241,9 @@ class SettingsPage(QWidget):
         sel(self.cfps, s.get("camera.fps"))
         sel(self.ores, f'{s.get("output.width")}x{s.get("output.height")}')
         sel(self.ofps, s.get("output.fps"))
+        sel(self.api, s.get("camera.api", "dshow"))
+        sel(self.fourcc, s.get("camera.fourcc", "MJPG"))
+        self._refresh_native()
         sel(self.backend, s.get("virtual_camera.backend", "auto"))
         sel(self.maxh, s.get("tracking.max_hands", 2))
         sel(self.perf, s.get("performance.mode", "balanced"))
@@ -243,6 +270,8 @@ class SettingsPage(QWidget):
         self.ctx.set("camera.width", w)
         self.ctx.set("camera.height", h)
         self.ctx.set("camera.fps", int(self.cfps.currentData()))
+        self.ctx.set("camera.api", self.api.currentData())
+        self.ctx.set("camera.fourcc", self.fourcc.currentData())
         self.ctx.pipeline.restart_camera()
 
     def _apply_output(self) -> None:
@@ -252,6 +281,73 @@ class SettingsPage(QWidget):
         self.ctx.set("output.fps", int(self.ofps.currentData()))
         if self.ctx.pipeline.vcam.running:  # la caméra virtuelle doit être recréée à la nouvelle taille
             self.ctx.pipeline.set_virtual_camera(True)
+
+    # ------------------------------------------------------------ webcam native
+    def _refresh_native(self) -> None:
+        from ...output import native_vcam as nv
+
+        if not autostart.supported():
+            self.native_lbl.setText("Webcam GestureCam native : disponible uniquement sous Windows.")
+            self.native_btn.setEnabled(False)
+            self.native_rm.setEnabled(False)
+            return
+        if nv.is_registered():
+            self.native_lbl.setText("✔ Webcam « GestureCam » installée : elle apparaît dans tous vos logiciels.")
+            self.native_btn.setText(" Réinstaller la webcam GestureCam")
+            self.native_rm.setEnabled(True)
+        else:
+            self.native_lbl.setText("Webcam « GestureCam » non installée. Installez-la pour que tous les logiciels "
+                                    "la reconnaissent sous ce nom.")
+            self.native_btn.setText(" Installer la webcam GestureCam")
+            self.native_rm.setEnabled(False)
+
+    def _install_native(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        from ...output import native_vcam as nv
+
+        if nv.dll_path("x64") is None:
+            r = QMessageBox.question(self, "GestureCam", "Le pilote de la webcam GestureCam n'est pas présent dans cette "
+                                     "installation. Le télécharger depuis la page GitHub de GestureCam ?")
+            if r != QMessageBox.Yes:
+                return
+            try:
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                nv.download_driver()
+            except Exception as e:
+                QMessageBox.warning(self, "GestureCam", f"Téléchargement impossible : {e}")
+                return
+            finally:
+                QApplication.restoreOverrideCursor()
+        was_running = self.ctx.pipeline.vcam.running
+        self.ctx.pipeline.set_virtual_camera(False)
+        ok = False
+        try:
+            ok = nv.install()
+        except Exception as e:
+            QMessageBox.warning(self, "GestureCam", f"Installation impossible : {e}")
+        if ok:
+            self.ctx.set("virtual_camera.backend", "auto")
+            QMessageBox.information(self, "GestureCam", "La webcam « GestureCam » est installée.\n\n"
+                                    "Démarrez la caméra virtuelle, puis choisissez « GestureCam » dans Zoom, Teams, "
+                                    "Discord, Meet… (redémarrez ces logiciels s'ils étaient ouverts).")
+            self.ctx.pipeline.set_virtual_camera(True)
+        else:
+            if was_running:
+                self.ctx.pipeline.set_virtual_camera(True)
+            if not nv.is_registered():
+                QMessageBox.warning(self, "GestureCam", "L'installation a été annulée ou a échoué "
+                                    "(l'autorisation administrateur est nécessaire).")
+        self.refresh()
+
+    def _uninstall_native(self) -> None:
+        from ...output import native_vcam as nv
+
+        if QMessageBox.question(self, "GestureCam", "Retirer la webcam « GestureCam » de Windows ?") != QMessageBox.Yes:
+            return
+        self.ctx.pipeline.set_virtual_camera(False)
+        nv.uninstall()
+        self.refresh()
 
     def _autostart(self, on: bool) -> None:
         if not autostart.set_enabled(on):

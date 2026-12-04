@@ -23,7 +23,11 @@ class CameraCapabilities:
     autofocus: bool = False
     exposure: bool = False
     auto_exposure: bool = False
+    white_balance: bool = False
+    auto_wb: bool = False
     settings_dialog: bool = False
+    backend: str = ""
+    fourcc: str = ""
     actual_width: int = 0
     actual_height: int = 0
     actual_fps: float = 0.0
@@ -82,12 +86,16 @@ class CameraEngine:
         self._commands: "queue.Queue[tuple[str, object]]" = queue.Queue()
         self.status = CameraStatus()
         self.source: int | str = 0
-        self.width, self.height, self.fps = 1280, 720, 30
+        self.width, self.height, self.fps = 1920, 1080, 30
+        self.api = "dshow"  # dshow | msmf (Windows)
+        self.fourcc = "MJPG"  # MJPG | YUY2 | auto
 
     # ---------------------------------------------------------------- public
-    def start(self, source: int | str, width: int, height: int, fps: int) -> None:
+    def start(self, source: int | str, width: int, height: int, fps: int, api: str = "dshow",
+              fourcc: str = "MJPG") -> None:
         self.stop()
         self.source, self.width, self.height, self.fps = source, width, height, fps
+        self.api, self.fourcc = api, fourcc
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="CaptureThread", daemon=True)
         self._thread.start()
@@ -142,14 +150,16 @@ class CameraEngine:
         if isinstance(self.source, str):
             cap = cv2.VideoCapture(self.source)
         else:
-            cap = cv2.VideoCapture(int(self.source), default_backend())
+            cap = cv2.VideoCapture(int(self.source), self._api_id())
             if not cap.isOpened():
                 cap = cv2.VideoCapture(int(self.source))
         if not cap.isOpened():
             return None
         if not isinstance(self.source, str):
-            # MJPG : indispensable pour obtenir 720p/1080p à 30 i/s sur la plupart des webcams USB
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            # MJPG : nécessaire pour obtenir 1080p/720p à 30 i/s sur la plupart des webcams USB.
+            # YUY2 : non compressé (aucun artefact) mais souvent limité à 5-10 i/s en haute définition.
+            if self.fourcc in ("MJPG", "YUY2"):
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*self.fourcc))
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
             cap.set(cv2.CAP_PROP_FPS, self.fps)
@@ -158,6 +168,19 @@ class CameraEngine:
             except Exception:
                 pass
         return cap
+
+    def _api_id(self) -> int:
+        import sys
+
+        if sys.platform == "win32":
+            return cv2.CAP_MSMF if self.api == "msmf" else cv2.CAP_DSHOW
+        return default_backend()
+
+    @property
+    def is_dshow(self) -> bool:
+        import sys
+
+        return sys.platform == "win32" and self.api != "msmf" and not isinstance(self.source, str)
 
     def _probe_caps(self, cap) -> CameraCapabilities:
         caps = CameraCapabilities()
@@ -169,35 +192,58 @@ class CameraEngine:
         caps.actual_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
 
         def supported(prop: int) -> bool:
+            # IMPORTANT : lecture seule. Écrire une valeur (même identique) fait passer la webcam
+            # en mode manuel sous DirectShow et fige l'exposition / la mise au point.
             try:
-                v = cap.get(prop)
-                return v != -1 and cap.set(prop, v)
+                return cap.get(prop) != -1
             except Exception:
                 return False
 
         caps.focus = supported(cv2.CAP_PROP_FOCUS)
         caps.autofocus = supported(cv2.CAP_PROP_AUTOFOCUS)
         caps.exposure = supported(cv2.CAP_PROP_EXPOSURE)
-        caps.auto_exposure = supported(cv2.CAP_PROP_AUTO_EXPOSURE)
-        caps.settings_dialog = default_backend() == getattr(cv2, "CAP_DSHOW", -99) and not isinstance(self.source, str)
+        caps.auto_exposure = caps.exposure
+        caps.white_balance = supported(cv2.CAP_PROP_WB_TEMPERATURE) or supported(cv2.CAP_PROP_WHITE_BALANCE_BLUE_U)
+        caps.auto_wb = caps.white_balance
+        caps.settings_dialog = self.is_dshow
+        caps.backend = "DirectShow" if self.is_dshow else ("Media Foundation" if self.api == "msmf" else "")
+        try:
+            code = int(cap.get(cv2.CAP_PROP_FOURCC))
+            caps.fourcc = "".join(chr((code >> (8 * i)) & 0xFF) for i in range(4)).strip("\x00 ")
+        except Exception:
+            caps.fourcc = ""
         return caps
 
     def _apply_command(self, cap, name: str, value) -> None:
         if isinstance(cap, TestPatternSource):
             return
+        dshow = self.is_dshow
+        auto_on, auto_off = (1.0, 0.0) if dshow else (0.75, 0.25)  # conventions DirectShow / V4L2
         try:
             if name == "autofocus":
                 cap.set(cv2.CAP_PROP_AUTOFOCUS, 1 if value else 0)
             elif name == "focus":
-                # valeur normalisée 0..1 -> plage typique DirectShow 0..255
+                # valeur normalisée 0..1 -> plage typique 0..255
                 cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)
                 cap.set(cv2.CAP_PROP_FOCUS, float(value) * 255.0)
             elif name == "auto_exposure":
-                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75 if value else 0.25)
+                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, auto_on if value else auto_off)
             elif name == "exposure":
                 # 0..1 -> échelle log2 DirectShow (-11 sombre .. -2 clair)
-                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)
+                if not dshow:
+                    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, auto_off)
                 cap.set(cv2.CAP_PROP_EXPOSURE, -11.0 + float(value) * 9.0)
+            elif name == "auto_wb":
+                cap.set(cv2.CAP_PROP_AUTO_WB, 1 if value else 0)
+            elif name == "wb_temperature":
+                cap.set(cv2.CAP_PROP_AUTO_WB, 0)
+                if not cap.set(cv2.CAP_PROP_WB_TEMPERATURE, float(value)):
+                    cap.set(cv2.CAP_PROP_WHITE_BALANCE_BLUE_U, float(value))
+            elif name == "reset_auto":
+                # remet la webcam entièrement en automatique (exposition, mise au point, blancs)
+                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, auto_on)
+                cap.set(cv2.CAP_PROP_AUTOFOCUS, 1)
+                cap.set(cv2.CAP_PROP_AUTO_WB, 1)
             elif name == "settings_dialog":
                 cap.set(cv2.CAP_PROP_SETTINGS, 1)
         except Exception:
