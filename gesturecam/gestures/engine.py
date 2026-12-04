@@ -198,8 +198,11 @@ class GestureEngine:
             self._prev.clear()
 
         state.label = self.current
-        if waving >= 1 or now < self._wave_shown_until:
-            # retour visuel : « Agiter la main » + progression, au lieu des formes de doigts floues
+        cur_b = bindings.get(self.current) or {}
+        cur_continuous = ACTION_BY_ID.get(cur_b.get("action") or "none", ACTION_BY_ID["none"]).continuous
+        if (waving >= 1 or now < self._wave_shown_until) and not cur_continuous:
+            # retour visuel : « Agiter la main » + progression, au lieu des formes de doigts floues.
+            # Les gestes continus (zoom, déplacement) ne sont jamais interrompus par cette détection.
             state.label = "WAVE"
             state.progress = 1.0 if now < self._wave_shown_until else min(1.0, waving / 3)
             self.last_state = state

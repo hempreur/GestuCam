@@ -67,7 +67,7 @@ Tout le traitement est local : aucune image ne quitte votre ordinateur.
 
 Ouvrez la page **[Releases](https://github.com/hempreur/GestuCam/releases)** du dépôt et prenez la dernière version :
 
-- **`GestureCam-Setup-1.2.1.exe`** (recommandé) : installateur. Il installe aussi la webcam **GestureCam** dans Windows (autorisation administrateur demandée une fois) ;
+- **`GestureCam-Setup-1.2.2.exe`** (recommandé) : installateur. Il installe aussi la webcam **GestureCam** dans Windows (autorisation administrateur demandée une fois) ;
 - **`GestureCam-Windows-portable.zip`** : version portable, à décompresser puis lancer `GestureCam.exe` ; installez ensuite la webcam via **Paramètres → Installer la webcam GestureCam**.
 
 Ces fichiers sont construits automatiquement sur une machine Windows par GitHub Actions à chaque mise à jour (`.github/workflows/build-windows.yml`), après les tests et un autodiagnostic de l'exécutable. Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » car l'exécutable n'est pas signé : cliquez **Informations complémentaires → Exécuter quand même**.
@@ -95,7 +95,7 @@ launch.bat --minimized      :: démarre réduit dans la zone de notification
 
 ### Avec l'exécutable
 
-Si vous avez généré (ou reçu) `dist\GestureCam\`, lancez `GestureCam.exe`. Avec l'installateur `GestureCam-Setup-1.2.1.exe`, suivez simplement l'assistant.
+Si vous avez généré (ou reçu) `dist\GestureCam\`, lancez `GestureCam.exe`. Avec l'installateur `GestureCam-Setup-1.2.2.exe`, suivez simplement l'assistant.
 
 ---
 
@@ -276,7 +276,7 @@ build_exe.bat
 
 Résultat : `dist\GestureCam\GestureCam.exe` (dossier complet à distribuer, modèle de main inclus).
 
-Installateur (optionnel) : installez [Inno Setup 6](https://jrsoftware.org/isinfo.php), ouvrez `installer\gesturecam.iss` et compilez → `dist\GestureCam-Setup-1.2.1.exe`.
+Installateur (optionnel) : installez [Inno Setup 6](https://jrsoftware.org/isinfo.php), ouvrez `installer\gesturecam.iss` et compilez → `dist\GestureCam-Setup-1.2.2.exe`.
 
 Vérification : `GestureCam.exe --selftest` affiche un diagnostic (MediaPipe, modèle, pipeline, animations, photo, vidéo, pilote de caméra virtuelle).
 

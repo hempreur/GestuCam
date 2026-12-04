@@ -278,3 +278,33 @@ def test_moving_fist_is_not_a_wave():
         fired += e.update(result(h, seq=i + 1), now=t).triggers
         t += 1 / 25
     assert not [f for f in fired if f.gesture == "WAVE"]
+
+
+REAL_PINCHES = {
+    "pulpe sur pulpe": {6: (-0.38, -1.3), 7: (-0.45, -1.45), 8: (-0.5, -1.62), 2: (-0.45, -0.6), 3: (-0.55, -1.1), 4: (-0.47, -1.44)},
+    "pouce sous l'index": {6: (-0.38, -1.3), 7: (-0.46, -1.5), 8: (-0.52, -1.66), 2: (-0.45, -0.6), 3: (-0.55, -1.1), 4: (-0.5, -1.47)},
+    "bouts joints": {6: (-0.38, -1.3), 7: (-0.45, -1.48), 8: (-0.5, -1.5), 2: (-0.45, -0.6), 3: (-0.55, -1.1), 4: (-0.52, -1.46)},
+}
+
+
+@pytest.mark.parametrize("name", list(REAL_PINCHES))
+def test_real_pinch_shapes_are_pinch_not_finger_heart(name):
+    """Régression v1.2.0 : un pincement pulpe contre pulpe était pris pour un mini-cœur (zoom cassé)."""
+    for others in ((False, False, False), (True, False, False), (False, True, True)):
+        h = make_hand((False, *others), "folded", overrides=REAL_PINCHES[name])
+        assert classify_hand(extract(h, ASPECT), 0.3) == "PINCH"
+
+
+def test_pinch_zoom_not_interrupted_by_hand_drift():
+    """Un pincement qui dérive un peu de gauche à droite doit continuer à zoomer."""
+    e = _engine()
+    t, zoom_frames = 0.0, 0
+    for i in range(60):
+        x = 0.5 + 0.05 * np.sin(i / 25 * 2 * np.pi * 1.5)
+        h = make_hand((False,) * 4, "folded", overrides=REAL_PINCHES["pulpe sur pulpe"], center=(x, 0.55))
+        h.track_id = 2
+        st = e.update(result(h, seq=i + 1), now=t)
+        zoom_frames += any(c.action == "zoom_in" for c in st.continuous)
+        assert not [f for f in st.triggers if f.gesture == "WAVE"]
+        t += 1 / 25
+    assert zoom_frames > 45

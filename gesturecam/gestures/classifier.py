@@ -63,19 +63,21 @@ def classify_hand(f: HandFeatures, pinch_threshold: float) -> str | None:
     n = sum(f.fingers)
     index_reach = np.linalg.norm(f.pts[INDEX_TIP] - f.pts[WRIST]) / f.palm
 
-    # mini-cœur (« finger heart ») : pouce croisé sur le milieu de l'index, bouts non joints,
-    # autres doigts repliés. Testé avant le pincement, où ce sont les BOUTS qui se touchent.
-    d_mid = min(np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_DIP]),
-                np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_PIP])) / f.palm
-    if (not mid and not ring and not pinky and d_mid < 0.38 and f.pinch_ratio > d_mid * 1.15
-            and f.pinch_ratio < 0.9 and index_reach > 0.95):
-        return "FINGER_HEART"
-
     # pincement / OK (l'index ne doit pas être replié dans la paume, sinon c'est un poing)
     if f.pinch_ratio < pinch_threshold and index_reach > 1.0:
         if mid and ring and pinky:
             return "OK"
         return "PINCH"
+
+    # mini-cœur (« finger heart ») : pouce croisé sur le MILIEU de l'index, bouts nettement séparés
+    # (sinon c'est un pincement, testé avant), autres doigts repliés, bout de l'index au-delà du pouce.
+    d_mid = min(np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_DIP]),
+                np.linalg.norm(f.pts[THUMB_TIP] - f.pts[INDEX_PIP])) / f.palm
+    index_beyond = np.linalg.norm(f.pts[INDEX_TIP] - f.pts[WRIST]) > np.linalg.norm(f.pts[THUMB_TIP] - f.pts[WRIST]) * 1.08
+    if (not mid and not ring and not pinky and f.pinch_ratio >= max(pinch_threshold, 0.32)
+            and d_mid < 0.3 and d_mid < f.pinch_ratio * 0.6 and f.pinch_ratio < 0.9 and index_beyond
+            and index_reach > 0.95):
+        return "FINGER_HEART"
 
     if n == 0:
         if f.thumb and f.thumb_dir > 0.45:

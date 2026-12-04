@@ -167,3 +167,30 @@ def test_filter_swipe_and_effect_toggle(pipeline):
     assert _wait(lambda: p.settings.get("animations.enabled") is False)
     p.perform_action("toggle_effects")
     assert _wait(lambda: p.settings.get("animations.enabled") is True)
+
+
+def test_zoom_in_out_with_realistic_gestures(pipeline):
+    from tests.synthetic_hands import fist, make_hand
+    from tests.test_gestures import REAL_PINCHES
+
+    p = pipeline
+    p.tracker.hands = [make_hand((False,) * 4, "folded", overrides=REAL_PINCHES["pulpe sur pulpe"])]
+    assert _wait(lambda: p.viewport.target_zoom > 1.5), "le pincement doit zoomer"
+    z = p.viewport.target_zoom
+    p.tracker.hands = [make_hand((True, False, False, False), "side")]  # pouce-index écartés (L)
+    assert _wait(lambda: p.viewport.target_zoom < z - 0.3), "pouce-index écartés doit dézoomer"
+    p.tracker.hands = []
+    time.sleep(0.4)
+    p.reset_zoom()
+    assert _wait(lambda: p.viewport.target_zoom == 1.0)
+    # zoom à deux mains : deux poings qui s'écartent
+    for i in range(40):
+        d = 0.12 + i * 0.006
+        a, b = fist(center=(0.5 - d, 0.6)), fist(center=(0.5 + d, 0.6), handedness="Left")
+        a.track_id, b.track_id = 11, 12
+        p.tracker.hands = [a, b]
+        time.sleep(1 / 30)
+    assert p.viewport.target_zoom > 1.2, "écarter deux poings doit zoomer"
+    p.tracker.hands = []
+    p.set_zoom(2.5)
+    assert _wait(lambda: abs(p.viewport.target_zoom - 2.5) < 1e-6), "le curseur de zoom de l'interface doit fonctionner"
